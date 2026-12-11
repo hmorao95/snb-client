@@ -1,0 +1,188 @@
+"""Tests for :meth:`snb.SNBClient.update_csv`, the incremental CSV update."""
+
+from __future__ import annotations
+
+import json
+
+import pandas as pd
+import pytest
+import responses
+
+from snb.client import STATE_SUFFIX
+from tests.conftest import FX, GDP, add_route, load
+
+FX_DATA = f"api/cube/{FX}/data/json/en"
+FX_LAST = f"api/cube/{FX}/lastUpdate"
+FX_DIMS = f"api/cube/{FX}/dimensions/en"
+
+
+def _stamp(value: str) -> dict[str, str]:
+    """Return a lastUpdate answer with both stamps set to ``value``."""
+    return {"editionDate": value, "publicSinceDate": value}
+
+
+def _first_run(client, path):
+    """Create the CSV with the two EUR/USD series."""
+    add_route(FX_LAST, "lastupdate_devkum")
+    add_route(
+        FX_DATA,
+        "data_devkum",
+        params={"fromDate": "1000", "dimSel": "D0(M0),D1(EUR1,USD1)"},
+    )
+    return client.update_csv(path, FX, dim_sel="D0(M0),D1(EUR1,USD1)")
+
+
+@responses.activate
+def test_first_run_writes_file_and_state(client, tmp_path):
+    """The first run writes the full data and the publication stamp."""
+    path = tmp_path / "fx.csv"
+    changed = _first_run(client, path)
+    assert len(changed) == 8
+    stored = pd.read_csv(path)
+    assert stored.columns.tolist()[:3] == ["date", "cube_id", "series_key"]
+    assert len(stored) == 8
+    state = json.loads((tmp_path / f"fx.csv{STATE_SUFFIX}").read_text("utf-8"))
+    assert state == {FX: "20261201_1430"}
+
+
+@responses.activate
+def test_unchanged_cube_is_skipped(client, tmp_path):
+    """Same publication stamp: one request, no download, file untouched."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)
+    before = path.read_bytes()
+    responses.reset()
+    add_route(FX_LAST, "lastupdate_devkum")
+    changed = client.update_csv(path)
+    assert changed.empty
+    assert len(responses.calls) == 1
+    assert path.read_bytes() == before
+
+
+@responses.activate
+def test_republished_cube_adds_and_revises(client, tmp_path):
+    """A new stamp fetches the stored series from the look-back date."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)
+    responses.reset()
+    add_route(FX_LAST, _stamp("20261211_1430"))
+    add_route(FX_DIMS, "dims_devkum")
+    fresh = load("data_devkum")
+    eur = fresh["timeseries"][0]["values"]
+    eur[0]["value"] = 9.0  # a revision
+    eur.append({"date": "2026-12", "value": 1.8})  # a new month
+    # A series the file does not hold is dropped.
+    extra = json.loads(json.dumps(fresh["timeseries"][1]))
+    extra["metadata"]["key"] = "EPB@SNB.devkum{M1,EUR1}"
+    fresh["timeseries"].append(extra)
+    add_route(
+        FX_DATA,
+        fresh,
+        params={"fromDate": "2026-11-01", "dimSel": "D0(M0),D1(EUR1,USD1)"},
+    )
+    changed = client.update_csv(path, lookback_days=0)
+    # The new December row and the revised August value.
+    assert len(changed) == 2
+    stored = pd.read_csv(path)
+    assert "M1.EUR1" not in set(stored["series_key"])
+    assert (stored["date"] == "2026-12-01").sum() == 1
+    # Every row the portal sends back is compared, so the revision is applied.
+    eur_aug = stored[
+        (stored["series_key"] == "M0.EUR1") & (stored["date"] == "2026-08-01")
+    ]
+    assert eur_aug["value"].iloc[0] == pytest.approx(9.0)
+    state = json.loads((tmp_path / f"fx.csv{STATE_SUFFIX}").read_text("utf-8"))
+    assert state[FX] == "20261211_1430"
+
+
+@responses.activate
+def test_republished_without_changes(client, tmp_path):
+    """A new stamp with identical data leaves the CSV and records the stamp."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)
+    before = path.read_bytes()
+    responses.reset()
+    add_route(FX_LAST, _stamp("20261211_1430"))
+    add_route(FX_DIMS, "dims_devkum")
+    add_route(FX_DATA, "data_devkum")
+    changed = client.update_csv(path)
+    assert changed.empty
+    assert path.read_bytes() == before
+    state = json.loads((tmp_path / f"fx.csv{STATE_SUFFIX}").read_text("utf-8"))
+    assert state[FX] == "20261211_1430"
+
+
+@responses.activate
+def test_force_and_new_cube(client, tmp_path):
+    """Force re-downloads; a cube not in the file is added in full."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)
+    responses.reset()
+    add_route(FX_LAST, "lastupdate_devkum")
+    add_route(FX_DIMS, "dims_devkum")
+    add_route(FX_DATA, "data_devkum")
+    add_route(f"api/cube/{GDP}/lastUpdate", _stamp("20261130_0900"))
+    add_route(f"api/cube/{GDP}/data/json/en", "data_gdpap", params={})
+    changed = client.update_csv(path, [FX, GDP], force=True)
+    assert set(changed["cube_id"]) == {GDP}
+    stored = pd.read_csv(path)
+    assert set(stored["cube_id"]) == {FX, GDP}
+
+
+@responses.activate
+def test_unsplittable_keys_fetch_whole_cube(client, tmp_path):
+    """Keys that do not match the dimensions fetch the cube without dimSel."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)
+    responses.reset()
+    add_route(FX_LAST, _stamp("20261211_1430"))
+    add_route(FX_DIMS, {"cubeId": FX, "dimensions": [{"id": "D0", "name": "x"}]})
+    add_route(FX_DATA, "data_devkum", params={"fromDate": "2024-11-01"})
+    assert client.update_csv(path).empty
+
+
+def test_state_file_unreadable_means_download(tmp_path):
+    """A broken state file is ignored."""
+    from snb.client import _read_state
+
+    bad = tmp_path / "x.json"
+    bad.write_text("not json", "utf-8")
+    assert _read_state(bad) == {}
+    bad.write_text("[1]", "utf-8")
+    assert _read_state(bad) == {}
+
+
+def test_update_needs_cubes(client, tmp_path):
+    """Without a file, cube ids are required."""
+    with pytest.raises(ValueError, match="Provide cube ids"):
+        client.update_csv(tmp_path / "none.csv")
+
+
+def test_update_rejects_negative_lookback(client, tmp_path):
+    """lookback_days must not be negative."""
+    with pytest.raises(ValueError, match="lookback_days"):
+        client.update_csv(tmp_path / "x.csv", FX, lookback_days=-1)
+
+
+def test_update_rejects_empty_cube_list(client, tmp_path):
+    """An empty cube list is refused."""
+    with pytest.raises(ValueError, match="at least one"):
+        client.update_csv(tmp_path / "x.csv", " , ")
+
+
+def test_update_rejects_foreign_csv(client, tmp_path):
+    """A CSV without the tidy columns is refused."""
+    path = tmp_path / "other.csv"
+    path.write_text("a,b\n1,2\n", "utf-8")
+    with pytest.raises(ValueError, match="missing required column"):
+        client.update_csv(path, FX)
+
+
+@responses.activate
+def test_empty_file_counts_as_first_run(client, tmp_path):
+    """A zero-byte file is treated as no stored data."""
+    path = tmp_path / "fx.csv"
+    path.write_text("", "utf-8")
+    add_route(FX_LAST, "lastupdate_devkum")
+    add_route(FX_DATA, "data_devkum")
+    assert len(client.update_csv(path, FX)) == 8

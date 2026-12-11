@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "snb-client: A typed Python wrapper for the Swiss National Bank data portal API"
+abstract: >-
+  A typed Python wrapper for the Swiss National Bank (SNB) data portal API
+  that fetches cube data, dimensions and publication dates, and returns them
+  as tidy pandas DataFrames.
+type: software
+authors:
+  - family-names: "Morão"
+    given-names: "Hugo"
+    email: "132693995+hmorao95@users.noreply.github.com"
+version: "0.1.0"
+date-released: "2026-12-11"
+license: MIT
+repository-code: "https://github.com/hmorao95/snb-client"
+url: "https://github.com/hmorao95/snb-client"
+keywords:
+  - statistics
+  - switzerland
+  - swiss national bank
+  - central bank
+  - time series

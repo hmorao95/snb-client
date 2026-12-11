@@ -1,0 +1,1 @@
+{"timeseries":[{"header":[{"dim":"Value/Change","dimItem":"Value, in CHF millions"},{"dim":"Expenditure","dimItem":"Final consumption expenditure - Government"}],"metadata":{"key":"EPB@SNB.gdpap{WMF,S}","frequency":"P3M","scale":""},"values":[{"date":"2025-Q3","value":100.0},{"date":"2025-Q4","value":101.0},{"date":"2026-Q1","value":102.0}]}]}

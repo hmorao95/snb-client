@@ -1,0 +1,50 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-11
+
+### Added
+
+- `SNBClient`, a typed wrapper over the Swiss National Bank data portal API
+  (`https://data.snb.ch/api`), in English, German or French (`lang="en"`,
+  `"de"` or `"fr"`), usable as a context manager. Table cubes
+  (`/api/cube/{id}`) and data warehouse cubes (`/api/warehouse/cube/{id}`,
+  ids with `@`) are both read.
+- `get_data()`: a cube's data (`/data/json`) in the tidy shape shared with the
+  author's other wrappers (`date`, `cube_id`, `series_key`, `description`,
+  `value`, `unit`), with server-side `start` / `end` (`fromDate` / `toDate`)
+  and `dim_sel` (`dimSel`, as a dict or the portal's text), `wide=True`
+  (optionally `labels=True`) and `as_polars=True`. `get_data_raw()` returns
+  the decoded answer; `dim_sel_text()` renders a selection.
+- `dimensions()` and `dimensions_frame()`: a cube's dimensions and items, with
+  their group labels (`/dimensions`).
+- `last_update()`: a cube's edition and publication stamps (`/lastUpdate`),
+  never cached.
+- `topics()` and `cube_info()`: the portal's topic list and a cube's title,
+  source and notes (table cubes only), from endpoints of the portal's own
+  web page.
+- `to_csv()`, `to_excel()` and `to_parquet()`, written through
+  `wrapkit.io.write_frame`.
+- `update_csv()`: incremental updates that skip cubes whose publication stamp
+  is unchanged (kept in `<name>.csv.snb.json`) and re-check a two-year
+  look-back for revisions.
+- Optional on-disk cache (off by default; six hours), retries with backoff, a
+  one-request-per-second throttle (`RATE_LIMIT`; no published limit), and
+  `SNBBlockedError` for the portal firewall's error page.
+- `SNBError`, `SNBHTTPError`, `CubeNotFoundError` and `SNBBlockedError`.
+- The `snb` command line (python-fire): `data`, `dimensions`, `last-update`,
+  `info`, `topics`, `to-csv`, `to-excel`, `to-parquet`, `update-csv`, with
+  `--lang`, `--log-level`, `--log-file`, `--requests-per-second`,
+  `--cache-dir` and `--no-cache`.
+- Network-free test suite on fixtures shaped like the portal's answers (with
+  synthetic numbers), one optional live smoke test, Sphinx docs, CI, docs and
+  release-triggered publish workflows.
+
+[Unreleased]: https://github.com/hmorao95/snb-client/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/hmorao95/snb-client/releases/tag/v0.1.0

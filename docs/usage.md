@@ -1,0 +1,205 @@
+# Usage
+
+
+```python
+from snb import SNBClient
+
+# Use as a context manager so the HTTP session is closed for you.
+with SNBClient(lang="en") as client:
+    # A cube's dimensions and their items (ids, names, group labels).
+    client.dimensions_frame("devkum")
+
+    # Monthly average CHF rates of the euro and the dollar since 2024.
+    client.get_data(
+        "devkum",
+        start="2024",
+        dim_sel={"D0": "M0", "D1": ["EUR1", "USD1"]},
+    )
+
+    # Swiss Confederation bond yields, one column per maturity.
+    client.get_data("rendoblim", start="2020", wide=True)
+    client.get_data("rendoblim", wide=True, labels=True)  # columns named by label
+
+    # A data warehouse cube: balance sheet totals of banks in Switzerland.
+    client.get_data("BSTA@SNB.JAHR_U.BIL.AKT.TOT", start="2020")
+
+    # When was the cube last published?
+    client.last_update("devkum").public_since
+
+    # One-liners to files.
+    client.to_csv("fx.csv", "devkum", dim_sel="D0(M0),D1(EUR1)")
+    client.to_excel("yields.xlsx", "rendoblim", wide=True)
+    client.to_parquet("yields.parquet", "rendoblim")
+```
+
+What the options mean:
+
+- `cube` is a table cube id (`"rendoblim"`, `"devkum"`), as in the portal's
+  URLs (`https://data.snb.ch/en/topics/ziredev/cube/devkum`), or a warehouse
+  cube id (`"BSTA@SNB.JAHR_U.BIL.AKT.TOT"`; the dotted spelling of the
+  portal's URLs, `"BSTA.SNB.JAHR_U.BIL.AKT.TOT"`, works too). An id with `@`
+  or `.` is a warehouse cube.
+- `start` and `end` go to the portal as `fromDate` and `toDate`. Any precision
+  works: `"2020"`, `"2020-Q2"`, `"2020-06"`, `"2020-06-15"`. The portal keeps
+  every period that the bounds touch (`start="2026-09-15"` keeps September
+  2026 of a monthly cube), and an `end` period covers all of it.
+- `dim_sel` keeps only some items: per dimension id, one item id or a list.
+  Dimensions you leave out keep all their items. The ids come from
+  `dimensions()`. An unknown item gives an empty result (the portal does not
+  report an error), and the client logs a warning. The portal answers a
+  selection without `fromDate` with only its last 13 periods, so when you give
+  `dim_sel` without `start` the client asks from the year 1000, which returns
+  the whole history.
+- `lang` selects the language of labels and metadata: `"en"` (default),
+  `"de"` or `"fr"`. The portal answers any other language code in German, so
+  the client refuses it.
+
+## Tidy output
+
+`get_data()` returns one row per series and period:
+
+| Column | Content |
+|---|---|
+| `date` | `datetime64[ns]`: the first day of the period (`2024-Q3` becomes 2024-07-01, `2024` becomes 2024-01-01); the day for daily cubes |
+| `cube_id` | The cube id (string; warehouse ids with `@`) |
+| `series_key` | One item id per dimension, joined by `.` (`"M0.EUR1"`) |
+| `description` | The item labels, joined by ` \| ` (`"Monthly average \| Europe - EUR 1"`), in the client's language |
+| `value` | `float64`; `NaN` where the portal has no value |
+| `unit` | The series' unit (`"In percent"`, `"Rates at 11 am. in CHF"`), `<NA>` when the portal gives none |
+
+Rows are sorted by `cube_id`, `series_key`, `description`, then `date`.
+`wide=True` gives `date` plus one column per series key (or per description
+with `labels=True`). `as_polars=True` returns a `polars.DataFrame` (install the
+`polars` extra: `pip install "snb-client[polars]"`).
+
+Values are as the portal sends them. Some warehouse cubes carry a `scale`
+(such as `"3"`) next to values already in full units: it is a display hint
+and is left in the raw answer (`get_data_raw`), not applied.
+
+## Finding cubes
+
+The API has **no cube catalogue**. Three ways in:
+
+- Browse <https://data.snb.ch/en>: each table's URL ends in its cube id
+  (`.../cube/rendoblim`), and warehouse pages show their `BSTA@SNB...` ids.
+- `client.topics()` lists the portal's topics and their first-level entries,
+  about twenty of which are cube ids (others are charts or notes).
+- `client.cube_info("rendoblim")` gives a table cube's title, publication,
+  unit, frequency, source and notes (methodology changes, breaks). Warehouse
+  cubes are refused: the portal's firewall blocked that request.
+
+`topics()` and `cube_info()` call endpoints of the portal's own web page, not
+the documented API (`/json/topic/...`, `/json/table/getCubeInfo`); they need a
+session stamp from the page first, so each costs one extra request the first
+time, and they may change without notice.
+
+## Incremental updates
+
+`update_csv()` keeps a tidy CSV current. It first asks each cube's publication
+stamp (`last_update`, one small request) and skips the cubes whose stamp has
+not changed since the last run; the stamps are kept in a small JSON file next
+to the CSV (`<name>.csv.snb.json`). For a republished cube it fetches the
+series the file holds from `lookback_days` (730, two years, by default) before
+their last stored date, appends new periods and overwrites values the SNB has
+revised. Older history is kept as stored; cubes not yet in the file are added
+in full; if nothing changed, the CSV is not touched.
+
+```python
+client = SNBClient()
+client.update_csv("fx.csv", "devkum", dim_sel="D0(M0),D1(EUR1,USD1)")  # first run
+changed = client.update_csv("fx.csv")  # later: the rows added or revised
+client.update_csv("fx.csv", force=True)  # download even if not republished
+```
+
+## Cache
+
+There is no cache by default: every call asks the portal, so you always get
+the SNB's current data. To keep answers on disk for six hours
+(`cache_ttl=6 * 3600`), pass a folder with `cache_dir="..."` (CLI
+`--cache-dir`), or `cache_dir=wrapkit.cache.DEFAULT_CACHE_DIR` for
+`~/.cache/snb`. Only successful answers are stored, unaltered. Publication
+stamps are never cached.
+
+## Request limits
+
+The SNB publishes no request limit for the data portal (none is stated on the
+portal or in its terms, read 11 December 2026). This client therefore sends at
+most **one request per second** (`snb.client.RATE_LIMIT`). Every request
+waits its turn, retries included; cache hits do not. All clients in one Python
+process share the budget; separate processes are not coordinated.
+
+The portal sits behind a web application firewall. A request it refuses gets
+an HTML "Technical Error" page; the client raises `snb.SNBBlockedError` and
+does not retry or try to get past it.
+
+Failed requests (HTTP 429 and 5xx, dropped connections) are retried up to four
+times with a growing pause; a numeric `Retry-After` is waited out in full, up
+to two minutes.
+
+To go slower, pass a lower rate; asking for more than one per second raises
+`wrapkit.http.RateLimitError` (a `ValueError`), and `None` or `0` means the
+default:
+
+```python
+SNBClient(requests_per_second=0.5)  # one request every 2 s
+```
+
+## Command line
+
+The CLI is generated from the library with
+[python-fire](https://github.com/google/python-fire). Run `snb --help` to see
+every subcommand (`python -m snb` works too; inside a uv project, prefix with
+`uv run`).
+
+```bash
+# A cube's dimensions and items, its publication stamp, title and notes
+snb dimensions devkum
+snb last-update devkum
+snb info rendoblim
+
+# The portal's topics and their entry points
+snb topics
+
+# Data to stdout as CSV, filtered, or wide
+snb data devkum --dim-sel "D0(M0),D1(EUR1,USD1)" --start 2024
+snb data rendoblim --start 2020 --wide --labels
+
+# Files (path first, then the cube)
+snb to-csv fx.csv devkum --dim-sel "D0(M0),D1(EUR1)"
+snb to-excel yields.xlsx rendoblim --wide
+snb to-parquet banks.parquet BSTA@SNB.JAHR_U.BIL.AKT.TOT
+
+# Incremental updates
+snb update-csv fx.csv devkum --dim-sel "D0(M0),D1(EUR1,USD1)"
+snb update-csv fx.csv
+
+# German labels, progress on stderr and a full debug log
+snb --lang de dimensions devkum --log-level info --log-file snb.log
+```
+
+Quote `--dim-sel` values: the parentheses mean something to the shell. An
+unknown cube, a portal error or an invalid argument prints a one-line
+`Error: ...` message and exits with status 1; the traceback goes to the log.
+
+## Logging
+
+The library logs to the `snb` logger and stays silent until you attach a
+handler: each request (its path, query, HTTP status and time), cache hits and
+each series parsed at `DEBUG`, one summary per fetch, export or update at
+`INFO`, and a warning when a selection returns nothing.
+
+```python
+import logging
+
+logging.basicConfig(format="%(asctime)s %(name)s %(levelname)s %(message)s")
+logging.getLogger("snb").setLevel(logging.INFO)
+```
+
+## Errors
+
+Every package error derives from `snb.SNBError`. An unknown cube raises
+`snb.CubeNotFoundError` (with `.cube_id`); a request the portal's firewall
+refuses raises `snb.SNBBlockedError`; any other refused request raises
+`snb.SNBHTTPError` (with `status_code`, `url` and the portal's message in
+`detail`). `CubeNotFoundError` is an `SNBHTTPError`.
+

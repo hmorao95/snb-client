@@ -1,0 +1,1 @@
+{"cubeId": "BSTA.SNB.JAHR_U.BIL.AKT.TOT", "dimensions": [{"id":"KONSOLIDIERUNGSSTUFE","name":"Consolidation level","dimensionItems":[{"id":"U","name":"Parent company"}]},{"id":"BANKENGRUPPE","name":"Bank category","dimensionItems":[{"id":"A30","name":"Banks in Switzerland"},{"id":"G10","name":"Cantonal banks"}]}]}
