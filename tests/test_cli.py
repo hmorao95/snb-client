@@ -10,8 +10,8 @@ import pandas as pd
 import pytest
 import responses
 
-import snb.__main__ as snb_main
-from snb.__main__ import _dim_sel, _lookback_days, _names, cli, main
+import snb.cli as snb_cli
+from snb.cli import _dim_sel, _lookback_days, _names, cli, main
 from tests.conftest import FX, add_route
 
 FX_DATA = f"api/cube/{FX}/data/json/en"
@@ -135,9 +135,9 @@ def test_update_csv(tmp_path):
 
 def test_cache_dir_flag(tmp_path):
     """``--cache-dir`` turns the cache on; ``--no-cache`` wins over it."""
-    cached = snb_main.SNBCLI(cache_dir=str(tmp_path / "c"))._client()
+    cached = snb_cli.SNBCLI(cache_dir=str(tmp_path / "c"))._client()
     assert cached._cache.directory is not None
-    plain = snb_main.SNBCLI(cache_dir=str(tmp_path / "c"), no_cache=True)._client()
+    plain = snb_cli.SNBCLI(cache_dir=str(tmp_path / "c"), no_cache=True)._client()
     assert plain._cache.directory is None
 
 
@@ -159,11 +159,11 @@ def test_expected_error_exits_1(capsys):
 def test_log_level_and_file(tmp_path):
     """The logging flags attach handlers to the package logger."""
     log_file = tmp_path / "snb.log"
-    snb_main.SNBCLI(log_level="info", log_file=str(log_file))
+    snb_cli.SNBCLI(log_level="info", log_file=str(log_file))
     handlers = [
         h
         for h in logging.getLogger("snb").handlers
-        if getattr(h, snb_main._CLI_HANDLER_FLAG, False)
+        if getattr(h, snb_cli._CLI_HANDLER_FLAG, False)
     ]
     assert len(handlers) == 2  # the console and the file
     # The file gets the full DEBUG log, so the logger lets DEBUG through.
@@ -172,8 +172,8 @@ def test_log_level_and_file(tmp_path):
 
 def test_cli_returns_none(monkeypatch):
     """The console-script entry point drops the command's value."""
-    monkeypatch.setattr(snb_main, "main", lambda: "output")
-    monkeypatch.setattr(snb_main, "_utf8_pipes", lambda: None)
+    monkeypatch.setattr(snb_cli, "main", lambda: "output")
+    monkeypatch.setattr(snb_cli, "_utf8_pipes", lambda: None)
     assert cli() is None
 
 
@@ -182,5 +182,5 @@ def test_utf8_pipes(monkeypatch):
     piped = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
     monkeypatch.setattr(sys, "__stdout__", piped)
     monkeypatch.setattr(sys, "__stderr__", None)
-    snb_main._utf8_pipes()
+    snb_cli._utf8_pipes()
     assert piped.encoding == "utf-8"

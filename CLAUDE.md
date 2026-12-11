@@ -18,7 +18,7 @@ Key reminders for this repo:
 - The portal needs no key. Never commit secrets; any future credential comes
   from an environment variable.
 - Releases bump the version in `pyproject.toml`, `CITATION.cff`,
-  `src/snb/_version.py`, the README citation and `uv.lock` together.
+  `src/snb/__init__.py`, the README citation and `uv.lock` together.
 - Citation and data terms: keep `CITATION.cff`, the README citation and the
   README "Data and terms" section up to date; SNB data are for non-commercial
   use with the SNB named as the source. Do not commit real SNB numbers as

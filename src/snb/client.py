@@ -27,7 +27,6 @@ from wrapkit.incremental import read_existing, select_new, upsert
 from wrapkit.io import write_frame
 from wrapkit.log import package_logger
 
-from snb._version import __version__
 from snb.exceptions import CubeNotFoundError, SNBBlockedError, SNBHTTPError
 from snb.models import CubeInfo, Dimension, LastUpdate
 
@@ -81,7 +80,7 @@ FULL_HISTORY_FROM = "1000"
 STATE_SUFFIX = ".snb.json"
 
 # The package logger. As a library it only emits records; its NullHandler keeps
-# them silent until an application (or the CLI, see ``snb.__main__``) attaches
+# them silent until an application (or the CLI, see ``snb.cli``) attaches
 # a handler, e.g. ``logging.getLogger("snb").setLevel("DEBUG")``. The portal is
 # public and keyless, so there is nothing to redact.
 _log = package_logger("snb")
@@ -154,6 +153,9 @@ class SNBClient:
             RateLimitError: If ``requests_per_second`` is faster than
                 :data:`RATE_LIMIT` (``wrapkit.http.RateLimitError``).
         """  # ruff: ignore[extraneous-docstring-exception] - RateLimitError propagates from wrapkit Throttle
+        # Imported here, not at the top: the package imports this module first.
+        from snb import __version__
+
         language = str(lang).strip().lower()
         if language not in LANGUAGES:
             msg = f"lang must be one of {', '.join(LANGUAGES)}, got {lang!r}."

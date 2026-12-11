@@ -22,12 +22,14 @@ Layout:
   - `models.py`: frozen dataclasses `LastUpdate`, `Dimension`,
     `DimensionItem`, `CubeInfo`, and the timestamp parser `portal_stamp`.
   - `exceptions.py`: `SNBError` and its subclasses.
-  - `__main__.py`: the Fire CLI (`SNBCLI`; `main`, which returns the command's
+  - `cli.py`: the Fire CLI (`SNBCLI`; `main`, which returns the command's
     value for callers and tests; `cli`, the console-script entry point, which
     returns `None` so a successful command exits 0 and switches redirected
-    stdout/stderr to UTF-8); also enables `python -m snb`.
-  - `_version.py`: `__version__`; `__init__.py` re-exports the public API;
-    `py.typed` marks it typed.
+    stdout/stderr to UTF-8).
+  - `__main__.py`: only calls `snb.cli.cli`, so `python -m snb` works.
+  - `__init__.py`: re-exports the public API and defines `__version__` (the
+    client imports it inside `SNBClient.__init__` for the User-Agent);
+    `py.typed` marks the package typed.
 - `tests/`: network-mocked pytest suite; `tests/fixtures/` holds answers
   shaped like the portal's (structure recorded 2026-12-11, synthetic numbers;
   see its `NOTICE.md`). `tests/test_live.py` is the one live smoke test,
@@ -213,7 +215,7 @@ the source; third-party data need the third party's permission.
 - Fixtures copy the portal's structure with synthetic numbers. Do not commit
   real SNB values: the SNB's terms are non-commercial, this repo is MIT. A
   test that needs another answer edits a `load()`ed fixture in memory.
-- CLI tests drive `snb.__main__.main([...])` with an argv list.
+- CLI tests drive `snb.cli.main([...])` with an argv list.
 - The autouse fixtures patch wrapkit's sleeps, reset the shared throttle and
   point the home directory (and so the default cache) at a temporary folder.
 - Add tests for every new behavior; keep coverage healthy.
@@ -243,7 +245,7 @@ leave `tests/` out).
   1. move the `[Unreleased]` changelog items under a new `## [X.Y.Z] - <date>`
      section and update the compare links at the bottom;
   2. bump the version in **`pyproject.toml`**, **`CITATION.cff`** (`version` and
-     `date-released`), **`src/snb/_version.py`** (`__version__`), the README
+     `date-released`), **`src/snb/__init__.py`** (`__version__`), the README
      citation line, and **`uv.lock`** (`uv lock`);
   3. commit, push, wait for CI;
   4. `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
