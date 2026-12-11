@@ -38,7 +38,7 @@ Issues = "https://github.com/hmorao95/snb-client/issues"
 [project.scripts]
 # cli(), not main(): main returns the command's value, which sys.exit in the
 # console-script wrapper would echo to stderr and turn into exit status 1.
-snb = "snb.__main__:cli"
+snb = "snb.cli:cli"
 
 [project.optional-dependencies]
 # as_polars=True output; pyarrow (for the conversion) is already a runtime dependency.
@@ -211,7 +211,7 @@ ignore = [
 "src/snb/models.py" = [
     "any-type", # the models keep the raw, untyped JSON payload
 ]
-"src/snb/__main__.py" = [
+"src/snb/cli.py" = [
     "any-type", # main() returns whatever the Fire-dispatched subcommand returns
 ]
 "examples/*" = [

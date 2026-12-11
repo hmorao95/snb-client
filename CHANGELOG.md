@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Code moved to the standard wrapper layout (`cli.py`, `client.py`,
+  `exceptions.py`, `models.py`): the Fire CLI (`SNBCLI`, `main`, `cli`) moved
+  from `snb/__main__.py` to `snb/cli.py`, and `__version__` from the removed
+  `snb/_version.py` to `snb/__init__.py`; `python -m snb` still works. The
+  console script now targets `snb.cli:cli`. Public imports from `snb` are
+  unchanged.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

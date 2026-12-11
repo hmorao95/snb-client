@@ -44,6 +44,6 @@ Exceptions
 Command line
 ------------
 
-.. autofunction:: snb.__main__.main
+.. autofunction:: snb.cli.main
 
-.. autofunction:: snb.__main__.cli
+.. autofunction:: snb.cli.cli
