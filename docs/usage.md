@@ -202,4 +202,3 @@ Every package error derives from `snb.SNBError`. An unknown cube raises
 refuses raises `snb.SNBBlockedError`; any other refused request raises
 `snb.SNBHTTPError` (with `status_code`, `url` and the portal's message in
 `detail`). `CubeNotFoundError` is an `SNBHTTPError`.
-

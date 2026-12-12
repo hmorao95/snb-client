@@ -15,6 +15,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `snb/_version.py` to `snb/__init__.py`; `python -m snb` still works. The
   console script now targets `snb.cli:cli`. Public imports from `snb` are
   unchanged.
+- Repository practices for contributors: pre-commit hooks are pinned to
+  commit SHAs and now also check `pyproject.toml` (validate-pyproject),
+  `uv.lock` (uv-lock) and the workflows (zizmor, actionlint,
+  check-github-workflows); `.gitattributes` stores text with LF endings;
+  `.editorconfig` and a pull request template were added; `CLAUDE.md` now
+  only points to `AGENTS.md`, which gains "Writing for human readers" and
+  "Code review" sections.
+
+### Security
+
+- The workflows' `actions/checkout` steps set `persist-credentials: false`,
+  so the job token is not left in the checkout, and Dependabot waits until a
+  release is 7 days old before proposing it (`cooldown`).
 
 ## [0.1.0] - 2026-12-11
 
