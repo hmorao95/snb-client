@@ -481,6 +481,67 @@ def test_default_cache_dir_and_last_update_not_cached():
 
 
 @responses.activate
+def test_failed_answers_are_not_cached(tmp_path):
+    """An unknown cube, a firewall page and a body that is not JSON are asked again."""
+    add_route(
+        "api/cube/nosuchcube/data/json/en",
+        {"code": "404", "message": "Table nosuchcube not found"},
+        status=404,
+    )
+    add_route(FX_DATA, firewall_page(), content_type="text/html")
+    add_route(f"api/cube/{GDP}/data/json/en", b"nope", content_type="text/plain")
+    with SNBClient(cache_dir=tmp_path / "cache") as cached:
+        for _ in range(2):
+            with pytest.raises(CubeNotFoundError):
+                cached.get_data("nosuchcube")
+            with pytest.raises(SNBBlockedError):
+                cached.get_data(FX)
+            with pytest.raises(ValueError, match="not JSON"):
+                cached.get_data(GDP)
+    assert len(responses.calls) == 6
+    assert not list((tmp_path / "cache").glob("*.json"))
+
+
+@responses.activate
+def test_own_user_agent_through_a_callers_session():
+    """The client's User-Agent is sent even when the caller's session has one."""
+    add_route(f"api/cube/{FX}/lastUpdate", "lastupdate_devkum")
+    session = requests.Session()
+    session.headers["User-Agent"] = "my-app/1.0"
+    SNBClient(session=session).last_update(FX)
+    sent = responses.calls[0].request.headers
+    assert sent["User-Agent"].startswith("Mozilla/5.0 (compatible; snb-client/")
+    assert sent["Accept"] == "application/json"
+
+
+@responses.activate
+def test_request_line_has_the_encoded_query(client, caplog):
+    """Each request is logged at DEBUG with its path and URL-encoded query."""
+    add_route(FX_DATA, "data_devkum")
+    with caplog.at_level("DEBUG", logger="snb"):
+        client.get_data(FX, dim_sel={"D0": "M0", "D1": ["EUR1", "USD1"]})
+    assert (
+        f"GET {FX_DATA} fromDate=1000&dimSel=D0%28M0%29%2CD1%28EUR1%2CUSD1%29"
+        in caplog.text
+    )
+
+
+def test_repr_shows_the_timeout_and_language():
+    """The client describes itself by its class, timeout and language."""
+    assert repr(SNBClient(timeout=30, lang="de")) == "SNBClient(timeout=30, lang='de')"
+
+
+def test_throttle_is_shared_per_host():
+    """Clients of one host share a throttle history; the port tells hosts apart."""
+    one, two = SNBClient(), SNBClient(base_url="https://data.snb.ch/")
+    assert one._throttle_key() == "data.snb.ch"
+    assert one._throttle._state is two._throttle._state
+    assert (
+        SNBClient(base_url="http://localhost:8080")._throttle_key() == "localhost:8080"
+    )
+
+
+@responses.activate
 def test_requests_are_spaced(client, sleeps):
     """Consecutive requests wait for the one-per-second budget."""
     add_route(f"api/cube/{FX}/lastUpdate", "lastupdate_devkum")

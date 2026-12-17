@@ -14,25 +14,24 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, overload, override
 from urllib.parse import urlencode, urlsplit
 
 import pandas as pd
 import requests
-from wrapkit.cache import DiskCache, resolve_cache_dir
+from wrapkit.client import BaseClient
 from wrapkit.frames import as_polars as _to_polars
 from wrapkit.frames import empty_tidy, period_start, tidy_frame
-from wrapkit.http import RateLimit, RetryPolicy, Throttle, get_with_retries, user_agent
+from wrapkit.http import RateLimit, RetryPolicy
 from wrapkit.incremental import read_existing, select_new, upsert
 from wrapkit.io import write_frame
 from wrapkit.log import package_logger
 
-from snb.exceptions import CubeNotFoundError, SNBBlockedError, SNBHTTPError
+from snb.exceptions import CubeNotFoundError, SNBBlockedError, SNBError, SNBHTTPError
 from snb.models import CubeInfo, Dimension, LastUpdate
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
-    from typing import Self
 
     import polars as pl
     from wrapkit.cache import CacheDir
@@ -103,8 +102,11 @@ _DIM_SEL = re.compile(r"^\s*[^(),\s]+\([^()]+\)(\s*,\s*[^(),\s]+\([^()]+\))*\s*$
 _KEY_SEP = "."
 
 
-class SNBClient:
+class SNBClient(BaseClient):
     """A thin, typed wrapper over the SNB data portal API.
+
+    The session, User-Agent, timeout, retries, the throttle and the opt-in
+    cache come from :class:`wrapkit.client.BaseClient`.
 
     Example:
         >>> client = SNBClient()
@@ -118,6 +120,18 @@ class SNBClient:
         with SNBClient(lang="de") as client:
             dims = client.dimensions("rendoblim")
     """
+
+    distribution = "snb-client"
+    project_url = "https://github.com/hmorao95/snb-client"
+    default_base_url = DEFAULT_BASE_URL
+    default_timeout = DEFAULT_TIMEOUT
+    rate_limit = RATE_LIMIT
+    retry_policy = RETRY_POLICY
+    logger = _log
+    error_class = SNBError
+    default_cache_ttl = DEFAULT_CACHE_TTL
+    # The client's User-Agent is sent even through a caller's session.
+    force_user_agent = True
 
     def __init__(  # ruff: ignore[too-many-parameters] - keyword-only configuration
         self,
@@ -153,55 +167,99 @@ class SNBClient:
             RateLimitError: If ``requests_per_second`` is faster than
                 :data:`RATE_LIMIT` (``wrapkit.http.RateLimitError``).
         """  # ruff: ignore[extraneous-docstring-exception] - RateLimitError propagates from wrapkit Throttle
-        # Imported here, not at the top: the package imports this module first.
-        from snb import __version__
-
         language = str(lang).strip().lower()
         if language not in LANGUAGES:
             msg = f"lang must be one of {', '.join(LANGUAGES)}, got {lang!r}."
             raise ValueError(msg)
         self.lang = language
-        # Strip a trailing slash so path joins never produce a double slash.
-        self.base_url = base_url.rstrip("/")
-        self.timeout = timeout
-        # Reuse the caller's session when given; otherwise create one we own
-        # and are responsible for closing.
-        self._session = session or requests.Session()
-        self._owns_session = session is None
-        self._headers = {
-            "User-Agent": user_agent(
-                "snb-client", __version__, "https://github.com/hmorao95/snb-client"
-            ),
-            "Accept": "application/json",
-        }
-        # One throttle per host, shared by every client in the process, gates
-        # every network request (retries included, cache hits excluded).
-        self._throttle = Throttle(
-            requests_per_second,
-            _log,
-            limit=RATE_LIMIT,
-            key=urlsplit(self.base_url).netloc or self.base_url,
-        )
-        self._cache = DiskCache(
-            resolve_cache_dir(cache_dir, "snb"), cache_ttl, logger=_log
+        # BaseClient builds the session (closed by ``close`` only when it made
+        # it), the cache and the throttle: one per host (see _throttle_key),
+        # shared by every client in the process, which gates every network
+        # request (retries included, cache hits excluded).
+        super().__init__(
+            # Strip a trailing slash so path joins never produce a double slash.
+            base_url=base_url.rstrip("/"),
+            timeout=timeout,
+            session=session,
+            requests_per_second=requests_per_second,
+            cache_dir=cache_dir,
+            cache_ttl=cache_ttl,
         )
         # The portal page's session stamp, needed by its own endpoints.
         self._page_view_time: str | None = None
 
-    def __enter__(self) -> Self:
-        """Return ``self`` for use in a ``with`` block."""
-        return self
+    @override
+    def _repr_fields(self) -> dict[str, object]:
+        """Show the language next to the timeout in ``repr``.
 
-    def __exit__(self, *_exc: object) -> None:
-        """Close the session on context-manager exit."""
-        self.close()
-
-    def close(self) -> None:
-        """Close the underlying HTTP session if this client created it."""
-        if self._owns_session:
-            self._session.close()
+        Returns:
+            The fields, such as ``{"timeout": 60.0, "lang": "en"}``.
+        """
+        return {**super()._repr_fields(), "lang": self.lang}
 
     # -- low-level ---------------------------------------------------------
+
+    @override
+    def _throttle_key(self) -> str:
+        """Return the key the throttle shares its history under.
+
+        Returns:
+            The base URL's host and port (``data.snb.ch``).
+        """
+        return urlsplit(self.base_url).netloc or self.base_url
+
+    @override
+    def _announce(
+        self,
+        method: str,
+        label: str,
+        pairs: list[tuple[str, Any]],
+        body: object = None,
+    ) -> None:
+        """Log a request at DEBUG: method, path and the URL-encoded query.
+
+        Args:
+            method: The HTTP method.
+            label: The path below the base URL.
+            pairs: Its query parameters.
+            body: The request body (none: every request is a GET).
+        """
+        del body
+        self.logger.debug("%s %s %s", method, label, urlencode(pairs))
+
+    @override
+    def _check(self, resp: requests.Response, label: str) -> None:
+        """Refuse an error answer with the package's errors (firewall page first).
+
+        A 404 passes: :meth:`_get` maps it, naming the cube the request was
+        about. This runs on every answer from the network, before the opt-in
+        cache stores it.
+
+        Args:
+            resp: The answer.
+            label: The request's path (unused: the messages quote the URL).
+        """
+        del label
+        if not resp.ok and resp.status_code != requests.codes.not_found:
+            _raise_for_error(resp, None)
+
+    @override
+    def _cacheable(self, resp: requests.Response) -> bool:
+        """Cache only successful JSON answers.
+
+        Args:
+            resp: An answer that passed :meth:`_check`.
+
+        Returns:
+            Whether the answer is a success with a JSON body.
+        """
+        if not resp.ok:
+            return False
+        try:
+            resp.json()
+        except ValueError:
+            return False
+        return True
 
     def _get(
         self,
@@ -230,27 +288,17 @@ class SNBClient:
             SNBHTTPError: If the response status is not a success code.
             ValueError: If a success response is not JSON.
         """  # ruff: ignore[extraneous-docstring-exception] - raised by _raise_for_error
-        query = list(params or [])
-        if cache:
-            hit, cached = self._cache.get(path, query)
-            if hit:
-                return cached
-        url = f"{self.base_url}/{path}"
-        _log.debug("GET %s %s", path, urlencode(query))
-        response = get_with_retries(
-            self._session,
-            url,
-            policy=RETRY_POLICY,
-            throttle=self._throttle,
-            logger=_log,
-            label=path,
-            params=query,
-            headers=self._headers,
-            timeout=self.timeout,
+        # BaseClient sends it (cache lookup, throttle, retries, User-Agent) and
+        # reads it as UTF-8 (``response_encoding``): the portal sends UTF-8 (the
+        # CSV with a BOM), and accents must never depend on guessing. _check
+        # maps errors but a 404, and only successful JSON answers are cached.
+        response = self._send(
+            "GET",
+            path,
+            params=list(params or []),
+            headers={"Accept": "application/json"},
+            cache=cache,
         )
-        # The portal sends UTF-8 (the CSV with a BOM); pin it so accents never
-        # depend on guessing.
-        response.encoding = "utf-8"
         if not response.ok:
             _raise_for_error(response, cube_id)
         try:
@@ -260,9 +308,6 @@ class SNBClient:
                 raise SNBBlockedError(response.url, response.status_code) from exc
             msg = f"SNB answered {response.url} with a body that is not JSON."
             raise ValueError(msg) from exc
-        # Only successful answers are stored.
-        if cache:
-            self._cache.put(path, query, payload)
         return payload
 
     def _page_stamp(self) -> str:

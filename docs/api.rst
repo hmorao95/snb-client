@@ -8,6 +8,9 @@ Client
    :members:
    :undoc-members:
    :show-inheritance:
+   :exclude-members: distribution, project_url, default_base_url,
+      default_timeout, rate_limit, retry_policy, logger, error_class,
+      default_cache_ttl, force_user_agent
 
 .. autofunction:: snb.dim_sel_text
 

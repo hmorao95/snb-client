@@ -17,8 +17,12 @@ skip unchanged cubes, an opt-in on-disk cache and a python-fire CLI.
 Layout:
 
 - `src/snb/`: the package.
-  - `client.py`: `SNBClient`, the whole HTTP and data layer, plus the tidy,
-    selection and incremental helpers and `dim_sel_text`.
+  - `client.py`: `SNBClient`, a subclass of wrapkit's `BaseClient` (which
+    brings the session, `close` and `with`, the User-Agent, timeout,
+    retries, the throttle and the opt-in cache), with the portal's own parts
+    declared as settings and hooks (`_throttle_key`, `_repr_fields`,
+    `_announce`, `_check`, `_cacheable`), the `_get` choke point, plus the
+    tidy, selection and incremental helpers and `dim_sel_text`.
   - `models.py`: frozen dataclasses `LastUpdate`, `Dimension`,
     `DimensionItem`, `CubeInfo`, and the timestamp parser `portal_stamp`.
   - `exceptions.py`: `SNBError` and its subclasses.
@@ -27,8 +31,7 @@ Layout:
     returns `None` so a successful command exits 0 and switches redirected
     stdout/stderr to UTF-8).
   - `__main__.py`: only calls `snb.cli.cli`, so `python -m snb` works.
-  - `__init__.py`: re-exports the public API and defines `__version__` (the
-    client imports it inside `SNBClient.__init__` for the User-Agent);
+  - `__init__.py`: re-exports the public API and defines `__version__`;
     `py.typed` marks the package typed.
 - `tests/`: network-mocked pytest suite; `tests/fixtures/` holds answers
   shaped like the portal's (structure recorded 2026-12-11, synthetic numbers;
@@ -38,8 +41,8 @@ Layout:
 - `examples/`: runnable examples (they call the live portal).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-from PyPI (`wrapkit>=0.7,<0.8` in `pyproject.toml`): the package logger and
-CLI logging, the CLI runner (`wrapkit.cli.run`) and `as_text`, the disk cache,
+from PyPI (`wrapkit>=0.7,<0.8` in `pyproject.toml`): the client base class
+(`wrapkit.client.BaseClient`), the package logger and CLI logging, the CLI runner (`wrapkit.cli.run`) and `as_text`, the disk cache,
 retries, the throttle and the User-Agent, the tidy shape's column
 order/dtypes/sort, period starts (`period_start`), polars conversion, the
 incremental helpers (`read_existing`, `select_new`, `upsert`) and every file
@@ -122,15 +125,19 @@ German words from the API that codespell mistakes for typos go in
   `CubeNotFoundError` (an `SNBHTTPError`), the firewall page
   `SNBBlockedError`, any other refused request `SNBHTTPError`; a malformed
   success answer or a bad argument is a `ValueError`.
-- **HTTP**: every request goes through the single `SNBClient._get` choke point:
-  cache lookup, wrapkit's `get_with_retries` with the shared `Throttle`
-  (`RATE_LIMIT`, one request per second, no published limit) and the wrapkit
-  User-Agent, UTF-8, error mapping (firewall page first), then cache store
-  (successes only). `lastUpdate` and the application properties are never
-  cached.
+- **HTTP**: every request goes through the single `SNBClient._get` choke point,
+  which adds `Accept` and calls `BaseClient._send`: cache lookup, retries with
+  the shared `Throttle` (`RATE_LIMIT`, one request per second, no published
+  limit; `_throttle_key` shares it per host) and the wrapkit User-Agent
+  (`force_user_agent`: even through a caller's session), UTF-8, then
+  `SNBClient._check` (error mapping, firewall page first; a 404 passes so
+  `_get` can name the cube), then the cache store, which `_cacheable` limits
+  to successful JSON answers. `_announce` logs the URL-encoded query.
+  `lastUpdate` and the application properties are never cached.
 - **Cache**: off by default (`cache_dir=None`, the owner's choice). A caller
   opts in with a folder or wrapkit's `DEFAULT_CACHE_DIR` (`~/.cache/snb`);
-  six-hour TTL, answers stored unaltered. Keep the default off.
+  six-hour TTL, whole answers stored in wrapkit's format. Keep the default
+  off.
 - **Bot protection**: never retry, spoof or otherwise try to get past the
   portal's firewall. Detect its page and raise `SNBBlockedError`.
 - **Secrets**: none are needed today. If credentials are ever required, read
@@ -251,8 +258,12 @@ the source; third-party data need the third party's permission.
   real SNB values: the SNB's terms are non-commercial, this repo is MIT. A
   test that needs another answer edits a `load()`ed fixture in memory.
 - CLI tests drive `snb.cli.main([...])` with an argv list.
-- The autouse fixtures patch wrapkit's sleeps, reset the shared throttle and
-  point the home directory (and so the default cache) at a temporary folder.
+- `tests/conftest.py` loads `wrapkit.testing` (`pytest_plugins`); its
+  autouse fixtures turn on `wrapkit_sleeps` (sleeps recorded, not slept; the
+  clock moves only by them; the `sleeps` fixture returns them),
+  `wrapkit_fresh_throttles` (fresh throttle history) and `isolated_home` (the
+  default cache under a temporary home); `cli_logger_fixture` undoes any CLI
+  logging setup after each test.
 - Add tests for every new behavior; keep coverage healthy.
 
 ## Dependencies
