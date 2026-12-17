@@ -25,7 +25,7 @@ dependencies = [
     # Shared plumbing of these wrappers (CLI, cache, frames, writers and HTTP
     # helpers). The 0.5 line is the current one across the wrappers; this
     # source is not SDMX, so wrapkit.sdmx is not used.
-    "wrapkit>=0.6,<0.7",
+    "wrapkit>=0.7,<0.8",
 ]
 
 [project.urls]
