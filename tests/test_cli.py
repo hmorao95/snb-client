@@ -136,9 +136,9 @@ def test_update_csv(tmp_path):
 def test_cache_dir_flag(tmp_path):
     """``--cache-dir`` turns the cache on; ``--no-cache`` wins over it."""
     cached = snb_cli.SNBCLI(cache_dir=str(tmp_path / "c"))._client()
-    assert cached._cache.directory is not None
+    assert cached._cache is not None
     plain = snb_cli.SNBCLI(cache_dir=str(tmp_path / "c"), no_cache=True)._client()
-    assert plain._cache.directory is None
+    assert plain._cache is None
 
 
 @responses.activate

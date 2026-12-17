@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SNBClient` is built on wrapkit's `BaseClient`, which now provides the
+  session handling (`close`, `with`), the User-Agent, the timeout, the
+  retries, the throttle and the opt-in cache. The constructor, methods,
+  return values, exceptions and their messages, the limit, the request log
+  line and the CLI are unchanged. Small differences:
+  - `repr(client)` shows the timeout and language
+    (`SNBClient(timeout=60.0, lang='en')`), and the client gains a `session`
+    property and `user_agent` and `retries` attributes;
+  - the User-Agent carries the installed distribution's version;
+  - a transport error (`requests.ConnectionError`, ...) is re-raised as a
+    copy of the same type, without the original chained to it;
+  - cache files hold the whole answer in wrapkit's format under a key that
+    includes the base URL, so answers cached by an earlier version are
+    fetched once more; a cache hit is logged with its request line at
+    DEBUG, as a request is, and the cache-hit line names the full URL
+    instead of the path;
+  - `base_url=""` falls back to the default URL.
 - Require wrapkit 0.7 (`wrapkit>=0.7,<0.8`).
 - Require wrapkit 0.6 (`wrapkit>=0.6,<0.7`), whose `write_frame`
   refuses Excel output to a `.xls` name instead of writing an `.xlsx`
