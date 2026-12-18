@@ -1,20 +1,21 @@
-"""One optional smoke test against the real SNB data portal.
+"""
+This module holds one optional smoke test against the real SNB data portal.
 
 Deselected by default (``-m 'not live'`` in the pytest options); run it with
 ``uv run pytest -m live --no-cov``. It sends three small requests.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import pytest
-import responses
+import pytest  # For the live marker
+import responses  # For letting requests reach the network
 
-from snb import SNBClient
+from snb import SNBClient  # For the live client
 
 
 @pytest.mark.live
 def test_live_smoke():
-    """A dimension list, a publication stamp and a small data selection."""
+    """This function fetches a dimension list, a publication stamp and a small data selection."""
     # Let this test reach the network even if another test left a mock active.
     with responses.RequestsMock(passthru_prefixes=("https://",)), SNBClient() as client:
         dims = client.dimensions("devkum")

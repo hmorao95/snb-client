@@ -1,4 +1,5 @@
-"""Shared pytest fixtures for the snb test-suite.
+"""
+This module provides shared pytest fixtures for the snb test-suite.
 
 The files in ``tests/fixtures`` copy the structure of real answers of the SNB
 data portal, recorded on 2026-12-11, with synthetic numbers (see
@@ -6,23 +7,23 @@ data portal, recorded on 2026-12-11, with synthetic numbers (see
 touches the network.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import copy
-import json
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+import copy  # For fresh copies of the fixtures
+import json  # For reading and serving the fixtures
+from pathlib import Path  # For the fixture directory
+from typing import TYPE_CHECKING, Any  # For type hints
 
-import pytest
-import responses
-from responses import matchers
-from wrapkit.testing import cli_logger_fixture
+import pytest  # For fixtures
+import responses  # For registering the mocked routes
+from responses import matchers  # For matching query parameters
+from wrapkit.testing import cli_logger_fixture  # For the CLI logger cleanup fixture
 
-from snb import SNBClient
-from snb.cli import _CLI_HANDLER_FLAG
+from snb import SNBClient  # For the client the fixtures build
+from snb.cli import _CLI_HANDLER_FLAG  # For the CLI's handler flag
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator  # For the fixture's return type
 
 # wrapkit's fixtures: recorded sleeps, fresh throttles, an isolated home.
 pytest_plugins = ["wrapkit.testing"]
@@ -43,7 +44,8 @@ _CACHE: dict[str, Any] = {}
 
 
 def load(name: str) -> Any:
-    """Return a fresh copy of a JSON fixture.
+    """
+    This function returns a fresh copy of a JSON fixture.
 
     Args:
         name: The fixture's file name without ``.json``.
@@ -64,7 +66,8 @@ def add_route(
     status: int = 200,
     content_type: str = "application/json",
 ) -> None:
-    """Register a JSON answer of the portal.
+    """
+    This function registers a JSON answer of the portal.
 
     Args:
         path: The path below the base URL (``api/cube/devkum/dimensions/en``).
@@ -91,7 +94,8 @@ def add_route(
 
 
 def firewall_page() -> bytes:
-    """Return the firewall's error page.
+    """
+    This function returns the firewall's error page.
 
     Returns:
         The HTML bytes.
@@ -101,14 +105,15 @@ def firewall_page() -> bytes:
 
 @pytest.fixture
 def client() -> Iterator[SNBClient]:
-    """Return a client without an on-disk cache."""
+    """This function returns a client without an on-disk cache."""
     with SNBClient(cache_dir=None) as instance:
         yield instance
 
 
 @pytest.fixture(autouse=True)
 def _home(isolated_home: Path) -> None:
-    """Point the home directory at a temporary folder.
+    """
+    This function points the home directory at a temporary folder.
 
     ``DEFAULT_CACHE_DIR`` means ``~/.cache/snb``; a test that opts in to it
     must not touch the real home directory.
@@ -121,7 +126,8 @@ _reset_package_logger = cli_logger_fixture("snb", _CLI_HANDLER_FLAG)
 
 @pytest.fixture(autouse=True)
 def sleeps(wrapkit_fresh_throttles: None, wrapkit_sleeps: list[float]) -> list[float]:
-    """Record wrapkit's throttle and retry sleeps instead of sleeping.
+    """
+    This function records wrapkit's throttle and retries sleeps instead of sleeping.
 
     The throttle's request history is shared per host across clients, so it
     is also cleared, letting each test start with a fresh budget.

@@ -1,4 +1,5 @@
-"""HTTP client for the Swiss National Bank (SNB) data portal API.
+"""
+This module provides the HTTP client for the Swiss National Bank (SNB) data portal API.
 
 The public entry point is :class:`SNBClient`. It wraps the portal's cube API
 under ``https://data.snb.ch/api``: a cube's data (``/data/json``), its
@@ -9,32 +10,48 @@ add discovery: the topic list and a cube's descriptive metadata. Results come
 back as typed models or tidy :class:`pandas.DataFrame` objects.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import json
-import re
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, overload, override
-from urllib.parse import urlencode, urlsplit
+import json  # For reading and writing the state file
+import re  # For parsing periods, series keys and dimSel
+from pathlib import Path  # For the output and state file paths
+from typing import TYPE_CHECKING, Any, Literal, overload, override  # For type hints
+from urllib.parse import (
+    urlencode,  # For the request log line
+    urlsplit,  # For the throttle key's host
+)
 
-import pandas as pd
-import requests
-from wrapkit.client import BaseClient
-from wrapkit.frames import as_polars as _to_polars
-from wrapkit.frames import empty_tidy, period_start, tidy_frame
-from wrapkit.http import RateLimit, RetryPolicy
-from wrapkit.incremental import read_existing, select_new, upsert
-from wrapkit.io import write_frame
-from wrapkit.log import package_logger
+import pandas as pd  # For the DataFrames the client returns
+import requests  # For the session, its responses and status codes
+from wrapkit.client import BaseClient  # For the shared client base
+from wrapkit.frames import as_polars as _to_polars  # For the polars conversion
+from wrapkit.frames import (
+    empty_tidy,  # For the empty tidy frame
+    period_start,  # For the period start dates
+    tidy_frame,  # For the shared tidy shape
+)
+from wrapkit.http import RateLimit, RetryPolicy  # For the request limit and retries
+from wrapkit.incremental import read_existing, select_new, upsert  # For the CSV updates
+from wrapkit.io import write_frame  # For the CSV/Excel/Parquet writers
+from wrapkit.log import package_logger  # For the package logger
 
-from snb.exceptions import CubeNotFoundError, SNBBlockedError, SNBError, SNBHTTPError
-from snb.models import CubeInfo, Dimension, LastUpdate
+from snb.exceptions import (
+    CubeNotFoundError,  # For an unknown cube
+    SNBBlockedError,  # For the firewall's block page
+    SNBError,  # For the package's base error
+    SNBHTTPError,  # For other HTTP errors
+)
+from snb.models import (
+    CubeInfo,  # For the cube metadata
+    Dimension,  # For the dimension tree
+    LastUpdate,  # For the last-update stamps
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Mapping  # For argument types
 
-    import polars as pl
-    from wrapkit.cache import CacheDir
+    import polars as pl  # For the polars return type
+    from wrapkit.cache import CacheDir  # For the cache directory type
 
 DEFAULT_BASE_URL = "https://data.snb.ch"
 DEFAULT_TIMEOUT = 60.0
@@ -103,7 +120,8 @@ _KEY_SEP = "."
 
 
 class SNBClient(BaseClient):
-    """A thin, typed wrapper over the SNB data portal API.
+    """
+    This class is a thin, typed wrapper over the SNB data portal API.
 
     The session, User-Agent, timeout, retries, the throttle and the opt-in
     cache come from :class:`wrapkit.client.BaseClient`.
@@ -144,7 +162,8 @@ class SNBClient(BaseClient):
         cache_dir: CacheDir = None,
         cache_ttl: float = DEFAULT_CACHE_TTL,
     ) -> None:
-        """Configure the client.
+        """
+        This method configures the client.
 
         Args:
             base_url: Root URL of the data portal.
@@ -190,7 +209,8 @@ class SNBClient(BaseClient):
 
     @override
     def _repr_fields(self) -> dict[str, object]:
-        """Show the language next to the timeout in ``repr``.
+        """
+        This method shows the language next to the timeout in ``repr``.
 
         Returns:
             The fields, such as ``{"timeout": 60.0, "lang": "en"}``.
@@ -201,7 +221,8 @@ class SNBClient(BaseClient):
 
     @override
     def _throttle_key(self) -> str:
-        """Return the key the throttle shares its history under.
+        """
+        This method returns the key the throttle shares its history under.
 
         Returns:
             The base URL's host and port (``data.snb.ch``).
@@ -216,7 +237,8 @@ class SNBClient(BaseClient):
         pairs: list[tuple[str, Any]],
         body: object = None,
     ) -> None:
-        """Log a request at DEBUG: method, path and the URL-encoded query.
+        """
+        This method logs a request at DEBUG: method, path and the URL-encoded query.
 
         Args:
             method: The HTTP method.
@@ -229,7 +251,8 @@ class SNBClient(BaseClient):
 
     @override
     def _check(self, resp: requests.Response, label: str) -> None:
-        """Refuse an error answer with the package's errors (firewall page first).
+        """
+        This method refuses an error answer with the package's errors (firewall page first).
 
         A 404 passes: :meth:`_get` maps it, naming the cube the request was
         about. This runs on every answer from the network, before the opt-in
@@ -245,7 +268,8 @@ class SNBClient(BaseClient):
 
     @override
     def _cacheable(self, resp: requests.Response) -> bool:
-        """Cache only successful JSON answers.
+        """
+        This method caches only successful JSON answers.
 
         Args:
             resp: An answer that passed :meth:`_check`.
@@ -269,7 +293,8 @@ class SNBClient(BaseClient):
         cache: bool = True,
         cube_id: str | None = None,
     ) -> Any:
-        """Perform a GET request (or read the cache) and return the JSON body.
+        """
+        This method performs a GET request (or reads the cache) and returns the JSON body.
 
         Args:
             path: The path below the base URL, without a leading slash.
@@ -311,7 +336,8 @@ class SNBClient(BaseClient):
         return payload
 
     def _page_stamp(self) -> str:
-        """Return the portal page's ``pageViewTime``, fetching it once.
+        """
+        This method returns the portal page's ``pageViewTime``, fetching it once.
 
         The portal's own endpoints (topics, cube info) answer with the
         firewall page unless this stamp is sent.
@@ -334,7 +360,8 @@ class SNBClient(BaseClient):
     # -- metadata ----------------------------------------------------------
 
     def last_update(self, cube: str) -> LastUpdate:
-        """Fetch when a cube was last edited and published.
+        """
+        This method fetches when a cube was last edited and published.
 
         One small request, never cached: use it to skip a download when the
         stamp has not changed since the last one.
@@ -351,7 +378,8 @@ class SNBClient(BaseClient):
         return LastUpdate.from_dict(cube_id, data)
 
     def dimensions(self, cube: str) -> list[Dimension]:
-        """Fetch a cube's dimensions and their selectable items.
+        """
+        This method fetches a cube's dimensions and their selectable items.
 
         Args:
             cube: A table or warehouse cube id (see :meth:`last_update`).
@@ -371,7 +399,8 @@ class SNBClient(BaseClient):
         return dims
 
     def dimensions_frame(self, cube: str) -> pd.DataFrame:
-        """Fetch a cube's dimensions as a DataFrame, one row per item.
+        """
+        This method fetches a cube's dimensions as a DataFrame, one row per item.
 
         Args:
             cube: A table or warehouse cube id (see :meth:`last_update`).
@@ -396,7 +425,8 @@ class SNBClient(BaseClient):
         return pd.DataFrame(rows, columns=columns).astype("string")
 
     def cube_info(self, cube: str) -> CubeInfo:
-        """Fetch a cube's descriptive metadata (title, source, notes).
+        """
+        This method fetches a cube's descriptive metadata (title, source, notes).
 
         This uses ``/json/table/getCubeInfo``, an endpoint of the portal's own
         web page rather than of the documented API, so it may change without
@@ -433,7 +463,8 @@ class SNBClient(BaseClient):
         return CubeInfo.from_dict(cube_id, data)
 
     def topics(self) -> pd.DataFrame:
-        """List the portal's topics and the cubes on their first level.
+        """
+        This method lists the portal's topics and the cubes on their first level.
 
         This uses ``/json/topic/getTopicsWithRootSubTopics``, an endpoint of
         the portal's own web page (its table of contents), so it may change
@@ -493,7 +524,8 @@ class SNBClient(BaseClient):
         end: str | None = None,
         dim_sel: str | Mapping[str, str | Iterable[str]] | None = None,
     ) -> dict[str, Any]:
-        """Fetch the decoded JSON data answer of a cube.
+        """
+        This method fetches the decoded JSON data answer of a cube.
 
         Args:
             cube: A table or warehouse cube id (see :meth:`last_update`).
@@ -564,7 +596,8 @@ class SNBClient(BaseClient):
         labels: bool = False,
         as_polars: bool = False,
     ) -> pd.DataFrame | pl.DataFrame:
-        """Fetch a cube's data as a tidy (or wide) DataFrame.
+        """
+        This method fetches a cube's data as a tidy (or wide) DataFrame.
 
         One request. The portal filters periods and items itself.
 
@@ -627,7 +660,8 @@ class SNBClient(BaseClient):
         dim_sel: str | Mapping[str, str | Iterable[str]] | None = None,
         wide: bool = False,
     ) -> int:
-        """Fetch a cube's data and write it to a CSV file.
+        """
+        This method fetches a cube's data and writes it to a CSV file.
 
         Args:
             path: Destination CSV path.
@@ -655,7 +689,8 @@ class SNBClient(BaseClient):
         dim_sel: str | Mapping[str, str | Iterable[str]] | None = None,
         wide: bool = False,
     ) -> int:
-        """Fetch a cube's data and write it to an Excel workbook (sheet ``data``).
+        """
+        This method fetches a cube's data and writes it to an Excel workbook (sheet ``data``).
 
         Args:
             path: Destination ``.xlsx`` path.
@@ -683,7 +718,8 @@ class SNBClient(BaseClient):
         dim_sel: str | Mapping[str, str | Iterable[str]] | None = None,
         wide: bool = False,
     ) -> Path:
-        """Fetch a cube's data and write it to a Parquet file.
+        """
+        This method fetches a cube's data and writes it to a Parquet file.
 
         Args:
             path: Destination ``.parquet`` path.
@@ -712,7 +748,8 @@ class SNBClient(BaseClient):
         lookback_days: int = DEFAULT_LOOKBACK_DAYS,
         force: bool = False,
     ) -> pd.DataFrame:
-        """Incrementally update a tidy CSV file in place.
+        """
+        This method incrementally updates a tidy CSV file in place.
 
         Each cube's publication stamp (:meth:`last_update`, one small request)
         is kept in a ``<path>.snb.json`` file next to the CSV; a cube whose
@@ -829,7 +866,8 @@ class SNBClient(BaseClient):
         dim_sel: str | Mapping[str, str | Iterable[str]] | None,
         lookback_days: int,
     ) -> pd.DataFrame:
-        """Fetch what :meth:`update_csv` compares for one cube.
+        """
+        This method fetches what :meth:`update_csv` compares for one cube.
 
         A cube not yet stored is fetched in full with ``dim_sel``. A stored
         cube is fetched from the look-back date on, for the items its stored
@@ -869,7 +907,8 @@ class SNBClient(BaseClient):
 
 
 def dim_sel_text(dim_sel: str | Mapping[str, str | Iterable[str]]) -> str:
-    """Render a dimension selection as the portal's ``dimSel`` text.
+    """
+    This function renders a dimension selection as the portal's ``dimSel`` text.
 
     Args:
         dim_sel: ``{"D0": "M0", "D1": ["EUR1", "USD1"]}`` or the text itself
@@ -905,7 +944,8 @@ def dim_sel_text(dim_sel: str | Mapping[str, str | Iterable[str]]) -> str:
 
 
 def _selection_for(keys: list[str], dim_ids: list[str]) -> str | None:
-    """Rebuild a ``dimSel`` that covers the given series keys.
+    """
+    This function rebuilds a ``dimSel`` that covers the given series keys.
 
     Args:
         keys: Stored ``series_key`` values (codes joined by ``"."``).
@@ -927,7 +967,8 @@ def _selection_for(keys: list[str], dim_ids: list[str]) -> str | None:
 
 
 def _cube_root(cube: str) -> tuple[str, str]:
-    """Return a cube's canonical id and its API path.
+    """
+    This function returns a cube's canonical id and its API path.
 
     Warehouse cube ids contain ``@`` (``BSTA@SNB.JAHR_U.BIL.AKT.TOT``); their
     URLs spell the ``@`` as ``.``, and that spelling is accepted too. Table
@@ -954,7 +995,8 @@ def _cube_root(cube: str) -> tuple[str, str]:
 
 
 def _url_id(cube_id: str) -> str:
-    """Spell a warehouse cube id as the portal's URLs do (``@`` as ``.``).
+    """
+    This function spells a warehouse cube id as the portal's URLs do (``@`` as ``.``).
 
     Args:
         cube_id: The canonical id.
@@ -966,7 +1008,8 @@ def _url_id(cube_id: str) -> str:
 
 
 def _normalise_cubes(cubes: str | Iterable[str]) -> list[str]:
-    """Turn the ``cubes`` argument into a list of distinct ids.
+    """
+    This function turns the ``cubes`` argument into a list of distinct ids.
 
     Args:
         cubes: One id, a comma-separated string, or an iterable of ids.
@@ -986,7 +1029,8 @@ def _normalise_cubes(cubes: str | Iterable[str]) -> list[str]:
 
 
 def _date_param(value: str, name: str) -> str:
-    """Check a ``start``/``end`` value before it goes out as a parameter.
+    """
+    This function checks a ``start``/``end`` value before it goes out as a parameter.
 
     Args:
         value: The period text.
@@ -1008,7 +1052,8 @@ def _date_param(value: str, name: str) -> str:
 
 
 def _period_date(label: str) -> pd.Timestamp:
-    """Return the first day of one of the portal's period labels.
+    """
+    This function returns the first day of one of the portal's period labels.
 
     Args:
         label: ``2024``, ``2024-Q3``, ``2024-H1``, ``2024-01`` or
@@ -1026,7 +1071,8 @@ def _period_date(label: str) -> pd.Timestamp:
 
 
 def _series_key(key: str) -> str:
-    """Turn a data key into the tidy ``series_key``.
+    """
+    This function turns a data key into the tidy ``series_key``.
 
     Args:
         key: ``EPB@SNB.devkum{M0,EUR1}``.
@@ -1041,7 +1087,8 @@ def _series_key(key: str) -> str:
 
 
 def _to_tidy(cube_id: str, payload: dict[str, Any]) -> pd.DataFrame:
-    """Build the tidy frame from a data answer.
+    """
+    This function builds the tidy frame from a data answer.
 
     Args:
         cube_id: The canonical cube id.
@@ -1088,7 +1135,8 @@ def _to_tidy(cube_id: str, payload: dict[str, Any]) -> pd.DataFrame:
 
 
 def _to_wide(frame: pd.DataFrame, *, labels: bool) -> pd.DataFrame:
-    """Pivot a tidy frame to ``date`` plus one column per series.
+    """
+    This function pivots a tidy frame to ``date`` plus one column per series.
 
     Args:
         frame: A tidy frame of one cube.
@@ -1108,7 +1156,8 @@ def _to_wide(frame: pd.DataFrame, *, labels: bool) -> pd.DataFrame:
 
 
 def _load_existing(existing: str | Path | None) -> pd.DataFrame:
-    """Read a stored CSV into a tidy frame.
+    """
+    This function reads a stored CSV into a tidy frame.
 
     Args:
         existing: A CSV path, or ``None``.
@@ -1134,7 +1183,8 @@ def _load_existing(existing: str | Path | None) -> pd.DataFrame:
 
 
 def _read_state(path: Path) -> dict[str, Any]:
-    """Read the publication stamps kept next to a CSV.
+    """
+    This function reads the publication stamps kept next to a CSV.
 
     Args:
         path: The state file.
@@ -1151,7 +1201,8 @@ def _read_state(path: Path) -> dict[str, Any]:
 
 
 def _write_state(path: Path, state: dict[str, Any]) -> None:
-    """Store the publication stamps next to a CSV.
+    """
+    This function stores the publication stamps next to a CSV.
 
     Args:
         path: The state file.
@@ -1161,7 +1212,8 @@ def _write_state(path: Path, state: dict[str, Any]) -> None:
 
 
 def _as_dict(payload: Any) -> dict[str, Any]:
-    """Check that a success payload is a JSON object.
+    """
+    This function checks that a success payload is a JSON object.
 
     Args:
         payload: The decoded JSON.
@@ -1179,7 +1231,8 @@ def _as_dict(payload: Any) -> dict[str, Any]:
 
 
 def _is_firewall_page(response: requests.Response) -> bool:
-    """Tell whether an answer is the portal firewall's HTML error page.
+    """
+    This function tells whether an answer is the portal firewall's HTML error page.
 
     Args:
         response: The answer.
@@ -1193,7 +1246,8 @@ def _is_firewall_page(response: requests.Response) -> bool:
 
 
 def _raise_for_error(response: requests.Response, cube_id: str | None) -> None:
-    """Turn a non-success answer into the package's exception.
+    """
+    This function turns a non-success answer into the package's exception.
 
     An unknown cube gets HTTP 404 with a JSON body served as text
     (``{"code": "404", "message": "Table x not found"}``); a request the

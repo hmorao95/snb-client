@@ -1,4 +1,5 @@
-"""Command-line interface for the :mod:`snb` package, powered by python-fire.
+"""
+This module provides the command-line interface for the :mod:`snb` package, powered by python-fire.
 
 `Fire <https://github.com/google/python-fire>`_ turns the :class:`SNBCLI`
 class into a CLI: each public method becomes a subcommand and its parameters
@@ -35,21 +36,21 @@ Examples:
         snb --lang de dimensions devkum --log-level info --log-file snb.log
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import io
-import sys
-from typing import TYPE_CHECKING, Any
+import io  # For rewrapping redirected output as UTF-8
+import sys  # For the standard streams
+from typing import TYPE_CHECKING, Any  # For type hints
 
-import requests
-from wrapkit.cli import as_text, run
-from wrapkit.log import configure_logging, package_logger
+import requests  # For catching request errors to report them cleanly
+from wrapkit.cli import as_text, run  # For text arguments and running Fire
+from wrapkit.log import configure_logging, package_logger  # For handlers and logger
 
-from snb.client import DEFAULT_LOOKBACK_DAYS, SNBClient
-from snb.exceptions import SNBError
+from snb.client import DEFAULT_LOOKBACK_DAYS, SNBClient  # For the look-back and client
+from snb.exceptions import SNBError  # For catching the package's errors
 
 if TYPE_CHECKING:
-    from wrapkit.cache import CacheDir
+    from wrapkit.cache import CacheDir  # For the cache directory type
 
 # The package logger (the client logs to it); the CLI attaches its handlers here.
 _log = package_logger("snb")
@@ -64,7 +65,8 @@ _BOOL_FLAGS = ("wide", "labels", "force", "no_cache")
 
 
 def _names(values: tuple[Any, ...]) -> list[str]:
-    """Flatten the positional cube ids Fire hands over into a list of text.
+    """
+    This function flattens the positional cube ids Fire hands over into a list of text.
 
     Fire reads ``snb update-csv f.csv a,b`` as one tuple argument rather than
     two ids, so nested tuples and lists are unpacked.
@@ -85,7 +87,8 @@ def _names(values: tuple[Any, ...]) -> list[str]:
 
 
 def _dim_sel(value: Any) -> str | dict[str, Any] | None:
-    """Read the ``--dim-sel`` flag.
+    """
+    This function reads the ``--dim-sel`` flag.
 
     Fire passes ``"D0(M0),D1(EUR1)"`` through as text, but reads
     ``{D0: M0}`` as a dict, so both are accepted.
@@ -106,7 +109,8 @@ def _dim_sel(value: Any) -> str | dict[str, Any] | None:
 
 
 def _lookback_days(value: Any) -> int:
-    """Validate the ``--lookback-days`` flag as a whole number of days.
+    """
+    This function validates the ``--lookback-days`` flag as a whole number of days.
 
     Args:
         value: What Fire parsed (an int, or text it could not read as one).
@@ -124,7 +128,7 @@ def _lookback_days(value: Any) -> int:
 
 
 class SNBCLI:
-    """Query the Swiss National Bank data portal from the command line."""
+    """This class queries the Swiss National Bank data portal from the command line."""
 
     def __init__(
         self,
@@ -135,7 +139,8 @@ class SNBCLI:
         cache_dir: str | None = None,
         no_cache: bool = False,
     ) -> None:
-        """Capture options shared by every subcommand and set up logging.
+        """
+        This method captures options shared by every subcommand and sets up logging.
 
         Args:
             lang: Language of labels and metadata (``en``, ``de`` or ``fr``).
@@ -158,7 +163,8 @@ class SNBCLI:
         self._no_cache = no_cache
 
     def _client(self) -> SNBClient:
-        """Build a client configured with the shared options.
+        """
+        This method builds a client configured with the shared options.
 
         Returns:
             A new :class:`SNBClient`.
@@ -173,7 +179,8 @@ class SNBCLI:
         )
 
     def dimensions(self, cube: str) -> str:
-        """Show a cube's dimensions and items as CSV text.
+        """
+        This method shows a cube's dimensions and items as CSV text.
 
         Args:
             cube: The cube id.
@@ -187,7 +194,8 @@ class SNBCLI:
         return frame.to_csv(index=False)
 
     def last_update(self, cube: str) -> dict[str, str]:
-        """Show when a cube was last edited and published.
+        """
+        This method shows when a cube was last edited and published.
 
         Args:
             cube: The cube id.
@@ -204,7 +212,8 @@ class SNBCLI:
         }
 
     def info(self, cube: str) -> dict[str, str]:
-        """Show a table cube's title, publication, unit, frequency, source and notes.
+        """
+        This method shows a table cube's title, publication, unit, frequency, source and notes.
 
         Args:
             cube: The cube id.
@@ -227,7 +236,8 @@ class SNBCLI:
         return fields
 
     def topics(self) -> str:
-        """List the portal's topics and their entry points as CSV text.
+        """
+        This method lists the portal's topics and their entry points as CSV text.
 
         Returns:
             One CSV row per entry: topic id and title, entry title, kind and
@@ -246,7 +256,8 @@ class SNBCLI:
         wide: bool = False,
         labels: bool = False,
     ) -> str:
-        """Fetch a cube's data and return it as CSV text (printed to stdout).
+        """
+        This method fetches a cube's data and returns it as CSV text (printed to stdout).
 
         Args:
             cube: The cube id.
@@ -279,7 +290,8 @@ class SNBCLI:
         dim_sel: str | None = None,
         wide: bool = False,
     ) -> str:
-        """Write a cube's data to a CSV file (``snb to-csv PATH CUBE``).
+        """
+        This method writes a cube's data to a CSV file (``snb to-csv PATH CUBE``).
 
         Args:
             output: Destination CSV path.
@@ -312,7 +324,8 @@ class SNBCLI:
         dim_sel: str | None = None,
         wide: bool = False,
     ) -> str:
-        """Write a cube's data to an Excel workbook (``snb to-excel PATH CUBE``).
+        """
+        This method writes a cube's data to an Excel workbook (``snb to-excel PATH CUBE``).
 
         Args:
             output: Destination ``.xlsx`` path.
@@ -345,7 +358,8 @@ class SNBCLI:
         dim_sel: str | None = None,
         wide: bool = False,
     ) -> str:
-        """Write a cube's data to a Parquet file (``snb to-parquet PATH CUBE``).
+        """
+        This method writes a cube's data to a Parquet file (``snb to-parquet PATH CUBE``).
 
         Args:
             output: Destination ``.parquet`` path.
@@ -377,7 +391,8 @@ class SNBCLI:
         lookback_days: int = DEFAULT_LOOKBACK_DAYS,
         force: bool = False,
     ) -> str:
-        """Incrementally update a tidy CSV in place.
+        """
+        This method incrementally updates a tidy CSV in place.
 
         Args:
             path: The CSV to create or extend.
@@ -400,7 +415,8 @@ class SNBCLI:
 
 
 def main(argv: list[str] | None = None) -> Any:
-    """Entry point for the ``snb`` console script.
+    """
+    This function is the entry point for the ``snb`` console script.
 
     Args:
         argv: Optional argument list; defaults to ``sys.argv`` when ``None``.
@@ -425,7 +441,8 @@ def main(argv: list[str] | None = None) -> Any:
 
 
 def _utf8_pipes() -> None:
-    """Write UTF-8 to stdout and stderr when they are pipes or files.
+    """
+    This function writes UTF-8 to stdout and stderr when they are pipes or files.
 
     On Windows, Python writes to a pipe or a file in the ANSI code page
     (cp1252), so French and German labels piped to another program or
@@ -440,7 +457,8 @@ def _utf8_pipes() -> None:
 
 
 def cli() -> None:
-    """Run the ``snb`` console script (and ``python -m snb``).
+    """
+    This function runs the ``snb`` console script (and ``python -m snb``).
 
     The console-script wrapper passes the entry point's return value to
     ``sys.exit``, which would print a command's output a second time, to

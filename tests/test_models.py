@@ -1,13 +1,16 @@
-"""Tests for the typed records in :mod:`snb.models`."""
+"""This module tests the typed records in :mod:`snb.models`."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from datetime import datetime
+from datetime import datetime  # For the expected stamps
 
-import pytest
+import pytest  # For parametrising and raises
 
-from snb import Dimension, LastUpdate
-from snb.models import plain_text, portal_stamp
+from snb import Dimension, LastUpdate  # For the dimension and last-update records
+from snb.models import (
+    plain_text,  # For the HTML-to-text helper
+    portal_stamp,  # For the stamp parser
+)
 
 
 @pytest.mark.parametrize(
@@ -18,30 +21,30 @@ from snb.models import plain_text, portal_stamp
     ],
 )
 def test_portal_stamp(text, expected):
-    """Both stamp spellings parse."""
+    """This function checks that both stamp spellings parse."""
     assert portal_stamp(text) == expected
 
 
 @pytest.mark.parametrize("bad", ["", "2025-08-04", "20250804"])
 def test_portal_stamp_rejects(bad):
-    """Other spellings are a ValueError."""
+    """This function checks that other spellings are a ValueError."""
     with pytest.raises(ValueError, match="Unexpected SNB timestamp"):
         portal_stamp(bad)
 
 
 def test_last_update_requires_stamps():
-    """A lastUpdate answer without stamps is refused."""
+    """This function checks that a lastUpdate answer without stamps is refused."""
     with pytest.raises(ValueError, match="Unexpected SNB timestamp"):
         LastUpdate.from_dict("x", {})
 
 
 def test_plain_text():
-    """Tags go, entities are decoded, whitespace collapses."""
+    """This function checks that tags go, entities are decoded, whitespace collapses."""
     assert plain_text("<span>\n a &amp; <b>b</b>\n</span>") == "a & b"
 
 
 def test_dimension_tree_depth():
-    """Nested groups all end up in the path."""
+    """This function checks that nested groups all end up in the path."""
     dim = Dimension.from_dict(
         {
             "id": "D0",
@@ -66,5 +69,5 @@ def test_dimension_tree_depth():
 
 
 def test_dimension_without_items():
-    """A dimension with no items has an empty tuple."""
+    """This function checks that a dimension with no items has an empty tuple."""
     assert Dimension.from_dict({"id": "D0", "name": "x"}).items == ()

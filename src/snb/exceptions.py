@@ -1,17 +1,18 @@
-"""Exception types raised by the :mod:`snb` package."""
+"""This module defines the exception types raised by the :mod:`snb` package."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
 
 class SNBError(Exception):
-    """Base class for all errors raised by this package."""
+    """This class is the base class for all errors raised by this package."""
 
 
 class SNBHTTPError(SNBError):
-    """Raised when the SNB data portal answers with a non-success status code."""
+    """This class is raised when the SNB data portal answers with a non-success status code."""
 
     def __init__(self, status_code: int, url: str, message: str = "") -> None:
-        """Store request context alongside the human-readable message.
+        """
+        This method stores request context alongside the human-readable message.
 
         Args:
             status_code: HTTP status code returned by the portal.
@@ -30,10 +31,11 @@ class SNBHTTPError(SNBError):
 
 
 class CubeNotFoundError(SNBHTTPError):
-    """Raised when the portal does not know the requested cube id."""
+    """This class is raised when the portal does not know the requested cube id."""
 
     def __init__(self, cube_id: str, url: str, message: str = "") -> None:
-        """Record the unknown cube id.
+        """
+        This method records the unknown cube id.
 
         Args:
             cube_id: The cube id the portal reported as unknown.
@@ -46,7 +48,8 @@ class CubeNotFoundError(SNBHTTPError):
 
 
 class SNBBlockedError(SNBError):
-    """Raised when the portal's web application firewall refuses a request.
+    """
+    This class is raised when the portal's web application firewall refuses a request.
 
     The firewall answers with an HTML "Technical Error" page instead of data.
     It is not retried or worked around: slow down, check the request, and try
@@ -54,7 +57,8 @@ class SNBBlockedError(SNBError):
     """
 
     def __init__(self, url: str, status_code: int) -> None:
-        """Record the refused request.
+        """
+        This method records the refused request.
 
         Args:
             url: URL that was refused.
