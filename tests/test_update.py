@@ -1,15 +1,20 @@
-"""Tests for :meth:`snb.SNBClient.update_csv`, the incremental CSV update."""
+"""This module tests :meth:`snb.SNBClient.update_csv`, the incremental CSV update."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import json
+import json  # For reading the state file
 
-import pandas as pd
-import pytest
-import responses
+import pandas as pd  # For reading back the CSV
+import pytest  # For approximate comparisons and raises
+import responses  # For mocking the portal
 
-from snb.client import STATE_SUFFIX
-from tests.conftest import FX, GDP, add_route, load
+from snb.client import STATE_SUFFIX  # For the state file suffix
+from tests.conftest import (
+    FX,  # For the FX cube id
+    GDP,  # For the GDP cube id
+    add_route,  # For the mocked routes
+    load,  # For loading the fixtures
+)
 
 FX_DATA = f"api/cube/{FX}/data/json/en"
 FX_LAST = f"api/cube/{FX}/lastUpdate"
@@ -17,12 +22,12 @@ FX_DIMS = f"api/cube/{FX}/dimensions/en"
 
 
 def _stamp(value: str) -> dict[str, str]:
-    """Return a lastUpdate answer with both stamps set to ``value``."""
+    """This function returns a lastUpdate answer with both stamps set to ``value``."""
     return {"editionDate": value, "publicSinceDate": value}
 
 
 def _first_run(client, path):
-    """Create the CSV with the two EUR/USD series."""
+    """This function creates the CSV with the two EUR/USD series."""
     add_route(FX_LAST, "lastupdate_devkum")
     add_route(
         FX_DATA,
@@ -34,7 +39,7 @@ def _first_run(client, path):
 
 @responses.activate
 def test_first_run_writes_file_and_state(client, tmp_path):
-    """The first run writes the full data and the publication stamp."""
+    """This function checks that the first run writes the full data and the publication stamp."""
     path = tmp_path / "fx.csv"
     changed = _first_run(client, path)
     assert len(changed) == 8
@@ -47,7 +52,7 @@ def test_first_run_writes_file_and_state(client, tmp_path):
 
 @responses.activate
 def test_unchanged_cube_is_skipped(client, tmp_path):
-    """Same publication stamp: one request, no download, file untouched."""
+    """This function checks that the same publication stamp means one request, no download and an untouched file."""
     path = tmp_path / "fx.csv"
     _first_run(client, path)
     before = path.read_bytes()
@@ -61,7 +66,7 @@ def test_unchanged_cube_is_skipped(client, tmp_path):
 
 @responses.activate
 def test_republished_cube_adds_and_revises(client, tmp_path):
-    """A new stamp fetches the stored series from the look-back date."""
+    """This function checks that a new stamp fetches the stored series from the look-back date."""
     path = tmp_path / "fx.csv"
     _first_run(client, path)
     responses.reset()
@@ -97,7 +102,7 @@ def test_republished_cube_adds_and_revises(client, tmp_path):
 
 @responses.activate
 def test_republished_without_changes(client, tmp_path):
-    """A new stamp with identical data leaves the CSV and records the stamp."""
+    """This function checks that a new stamp with identical data leaves the CSV and records the stamp."""
     path = tmp_path / "fx.csv"
     _first_run(client, path)
     before = path.read_bytes()
@@ -114,7 +119,7 @@ def test_republished_without_changes(client, tmp_path):
 
 @responses.activate
 def test_force_and_new_cube(client, tmp_path):
-    """Force re-downloads; a cube not in the file is added in full."""
+    """This function checks that force re-downloads; a cube not in the file is added in full."""
     path = tmp_path / "fx.csv"
     _first_run(client, path)
     responses.reset()
@@ -131,7 +136,7 @@ def test_force_and_new_cube(client, tmp_path):
 
 @responses.activate
 def test_unsplittable_keys_fetch_whole_cube(client, tmp_path):
-    """Keys that do not match the dimensions fetch the cube without dimSel."""
+    """This function checks that keys that do not match the dimensions fetch the cube without dimSel."""
     path = tmp_path / "fx.csv"
     _first_run(client, path)
     responses.reset()
@@ -142,8 +147,8 @@ def test_unsplittable_keys_fetch_whole_cube(client, tmp_path):
 
 
 def test_state_file_unreadable_means_download(tmp_path):
-    """A broken state file is ignored."""
-    from snb.client import _read_state
+    """This function checks that a broken state file is ignored."""
+    from snb.client import _read_state  # For the state file reader
 
     bad = tmp_path / "x.json"
     bad.write_text("not json", "utf-8")
@@ -153,25 +158,25 @@ def test_state_file_unreadable_means_download(tmp_path):
 
 
 def test_update_needs_cubes(client, tmp_path):
-    """Without a file, cube ids are required."""
+    """This function checks that without a file, cube ids are required."""
     with pytest.raises(ValueError, match="Provide cube ids"):
         client.update_csv(tmp_path / "none.csv")
 
 
 def test_update_rejects_negative_lookback(client, tmp_path):
-    """lookback_days must not be negative."""
+    """This function checks that a negative lookback_days is refused."""
     with pytest.raises(ValueError, match="lookback_days"):
         client.update_csv(tmp_path / "x.csv", FX, lookback_days=-1)
 
 
 def test_update_rejects_empty_cube_list(client, tmp_path):
-    """An empty cube list is refused."""
+    """This function checks that an empty cube list is refused."""
     with pytest.raises(ValueError, match="at least one"):
         client.update_csv(tmp_path / "x.csv", " , ")
 
 
 def test_update_rejects_foreign_csv(client, tmp_path):
-    """A CSV without the tidy columns is refused."""
+    """This function checks that a CSV without the tidy columns is refused."""
     path = tmp_path / "other.csv"
     path.write_text("a,b\n1,2\n", "utf-8")
     with pytest.raises(ValueError, match="missing required column"):
@@ -180,7 +185,7 @@ def test_update_rejects_foreign_csv(client, tmp_path):
 
 @responses.activate
 def test_empty_file_counts_as_first_run(client, tmp_path):
-    """A zero-byte file is treated as no stored data."""
+    """This function checks that a zero-byte file is treated as no stored data."""
     path = tmp_path / "fx.csv"
     path.write_text("", "utf-8")
     add_route(FX_LAST, "lastupdate_devkum")

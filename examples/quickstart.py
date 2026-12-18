@@ -1,11 +1,12 @@
-"""A runnable tour of snb-client (calls the live SNB data portal).
+"""
+This module is a runnable tour of snb-client (calls the live SNB data portal).
 
 Run with ``uv run python examples/quickstart.py``.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from snb import SNBClient
+from snb import SNBClient  # For the client the tour uses
 
 with SNBClient(lang="en") as client:
     # What the exchange-rate cube holds: its dimensions and items.

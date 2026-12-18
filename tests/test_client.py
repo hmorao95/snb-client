@@ -1,34 +1,34 @@
-"""Tests for :class:`snb.SNBClient`: requests, parsing, errors and exports."""
+"""This module tests :class:`snb.SNBClient`: requests, parsing, errors and exports."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import math
-from datetime import date, datetime
+import math  # For checking NaN values
+from datetime import date, datetime  # For the expected dates and stamps
 
-import pandas as pd
-import polars as pl
-import pytest
-import requests
-import responses
-from wrapkit.cache import DEFAULT_CACHE_DIR
-from wrapkit.http import RateLimitError
+import pandas as pd  # For timestamps and frame comparisons
+import polars as pl  # For the polars frame type
+import pytest  # For parametrising and raises
+import requests  # For a caller's session
+import responses  # For mocking the portal
+from wrapkit.cache import DEFAULT_CACHE_DIR  # For the default cache directory
+from wrapkit.http import RateLimitError  # For the error a too-fast rate raises
 
-import snb.client as snb_client
+import snb.client as snb_client  # For the client's private helpers
 from snb import (
-    CubeNotFoundError,
-    SNBBlockedError,
-    SNBClient,
-    SNBHTTPError,
-    dim_sel_text,
+    CubeNotFoundError,  # For an unknown cube
+    SNBBlockedError,  # For the firewall's block page
+    SNBClient,  # For the client
+    SNBHTTPError,  # For other HTTP errors
+    dim_sel_text,  # For the dimSel text builder
 )
 from tests.conftest import (
-    FX,
-    GDP,
-    WAREHOUSE,
-    WAREHOUSE_URL,
-    add_route,
-    firewall_page,
-    load,
+    FX,  # For the FX cube id
+    GDP,  # For the GDP cube id
+    WAREHOUSE,  # For the warehouse cube id
+    WAREHOUSE_URL,  # For the warehouse cube's URL form
+    add_route,  # For the mocked routes
+    firewall_page,  # For the firewall's block page
+    load,  # For loading the fixtures
 )
 
 FX_DATA = f"api/cube/{FX}/data/json/en"
@@ -38,25 +38,25 @@ FX_DATA = f"api/cube/{FX}/data/json/en"
 
 
 def test_rejects_unknown_language():
-    """Only en, de and fr are accepted (the portal falls back to German)."""
+    """This function checks that only en, de and fr are accepted (the portal falls back to German)."""
     with pytest.raises(ValueError, match="lang must be one of"):
         SNBClient(lang="it")
 
 
 def test_language_is_normalised():
-    """The language is case-insensitive."""
+    """This function checks that the language is case-insensitive."""
     with SNBClient(lang=" FR ") as client:
         assert client.lang == "fr"
 
 
 def test_rate_limit_is_a_ceiling():
-    """Asking for more than one request per second is refused."""
+    """This function checks that asking for more than one request per second is refused."""
     with pytest.raises(RateLimitError):
         SNBClient(requests_per_second=5)
 
 
 def test_close_leaves_a_callers_session_open():
-    """A session the caller passed is not closed by the client."""
+    """This function checks that a session the caller passed is not closed by the client."""
     session = requests.Session()
     with SNBClient(session=session) as client:
         assert client._session is session
@@ -68,7 +68,7 @@ def test_close_leaves_a_callers_session_open():
 
 @responses.activate
 def test_get_data_tidy(client):
-    """The JSON answer becomes the tidy frame, sorted by series then date."""
+    """This function checks that the JSON answer becomes the tidy frame, sorted by series then date."""
     add_route(FX_DATA, "data_devkum", params={})
     frame = client.get_data(FX)
 
@@ -92,7 +92,7 @@ def test_get_data_tidy(client):
 
 @responses.activate
 def test_get_data_sends_filters(client):
-    """start, end and dim_sel go out as fromDate, toDate and dimSel."""
+    """This function checks that start, end and dim_sel go out as fromDate, toDate and dimSel."""
     add_route(
         FX_DATA,
         "data_devkum",
@@ -115,7 +115,7 @@ def test_get_data_sends_filters(client):
 
 @responses.activate
 def test_get_data_quarterly_without_unit(client):
-    """Quarter labels are period starts; a missing unit is <NA>."""
+    """This function checks that quarter labels are period starts; a missing unit is <NA>."""
     add_route(f"api/cube/{GDP}/data/json/en", "data_gdpap")
     frame = client.get_data(GDP)
     assert frame["date"].tolist() == [
@@ -130,7 +130,7 @@ def test_get_data_quarterly_without_unit(client):
 @pytest.mark.parametrize("cube", [WAREHOUSE, WAREHOUSE_URL])
 @responses.activate
 def test_warehouse_cube(client, cube):
-    """Warehouse cubes use their own path; both spellings of the id work."""
+    """This function checks that warehouse cubes use their own path; both spellings of the id work."""
     add_route(f"api/warehouse/cube/{WAREHOUSE_URL}/data/json/en", "data_warehouse")
     frame = client.get_data(cube)
     assert frame["cube_id"].unique().tolist() == [WAREHOUSE]
@@ -140,7 +140,7 @@ def test_warehouse_cube(client, cube):
 
 @responses.activate
 def test_empty_selection_gives_empty_frame(client, caplog):
-    """An unknown item gives an empty answer, and a warning, not an error."""
+    """This function checks that an unknown item gives an empty answer, and a warning, not an error."""
     add_route(FX_DATA, {"timeseries": []})
     with caplog.at_level("WARNING", logger="snb"):
         frame = client.get_data(FX, dim_sel="D0(XX)")
@@ -151,7 +151,7 @@ def test_empty_selection_gives_empty_frame(client, caplog):
 
 @responses.activate
 def test_series_without_values_is_skipped(client):
-    """A series with no values in the window adds no rows."""
+    """This function checks that a series with no values in the window adds no rows."""
     payload = load("data_devkum")
     payload["timeseries"][1]["values"] = []
     add_route(FX_DATA, payload)
@@ -161,7 +161,7 @@ def test_series_without_values_is_skipped(client):
 
 @responses.activate
 def test_get_data_wide(client):
-    """wide=True pivots to one column per series key, or per label."""
+    """This function checks that wide=True pivots to one column per series key, or per label."""
     add_route(FX_DATA, "data_devkum")
     add_route(FX_DATA, "data_devkum")
     wide = client.get_data(FX, wide=True)
@@ -173,14 +173,14 @@ def test_get_data_wide(client):
 
 @responses.activate
 def test_get_data_wide_empty(client):
-    """An empty wide result keeps its date column."""
+    """This function checks that an empty wide result keeps its date column."""
     add_route(FX_DATA, {"timeseries": []})
     assert client.get_data(FX, wide=True).columns.tolist() == ["date"]
 
 
 @responses.activate
 def test_get_data_polars(client):
-    """as_polars=True returns a polars frame."""
+    """This function checks that as_polars=True returns a polars frame."""
     add_route(FX_DATA, "data_devkum")
     frame = client.get_data(FX, as_polars=True)
     assert isinstance(frame, pl.DataFrame)
@@ -189,7 +189,7 @@ def test_get_data_polars(client):
 
 @responses.activate
 def test_raw_answer_needs_timeseries(client):
-    """A success answer without a timeseries list is a ValueError."""
+    """This function checks that a success answer without a timeseries list is a ValueError."""
     add_route(FX_DATA, {"something": 1})
     with pytest.raises(ValueError, match="no 'timeseries'"):
         client.get_data_raw(FX)
@@ -197,7 +197,7 @@ def test_raw_answer_needs_timeseries(client):
 
 @responses.activate
 def test_non_object_answer(client):
-    """A JSON answer that is not an object is a ValueError."""
+    """This function checks that a JSON answer that is not an object is a ValueError."""
     add_route(FX_DATA, [1, 2])
     with pytest.raises(ValueError, match="expected a JSON object"):
         client.get_data(FX)
@@ -205,7 +205,7 @@ def test_non_object_answer(client):
 
 @responses.activate
 def test_non_json_answer(client):
-    """A success answer that is not JSON (nor the firewall) is a ValueError."""
+    """This function checks that a success answer that is not JSON (nor the firewall) is a ValueError."""
     add_route(FX_DATA, b"hello", content_type="text/plain")
     with pytest.raises(ValueError, match="not JSON"):
         client.get_data(FX)
@@ -213,14 +213,14 @@ def test_non_json_answer(client):
 
 @pytest.mark.parametrize("bad", ["", "a b", "x/y"])
 def test_bad_cube_id(client, bad):
-    """An id with characters that do not belong in one is refused."""
+    """This function checks that an id with characters that do not belong in one is refused."""
     with pytest.raises(ValueError, match="Not an SNB cube id"):
         client.get_data(bad)
 
 
 @pytest.mark.parametrize("bad", ["soon", "2024-13x", "2024-W12"])
 def test_bad_dates(client, bad):
-    """A start or end that is not a period is refused before any request."""
+    """This function checks that a start or end that is not a period is refused before any request."""
     with pytest.raises(ValueError, match="must be a period"):
         client.get_data(FX, start=bad)
 
@@ -237,12 +237,12 @@ def test_bad_dates(client, bad):
     ],
 )
 def test_period_dates(label, expected):
-    """Each period spelling maps to its first day."""
+    """This function checks that each period spelling maps to its first day."""
     assert snb_client._period_date(label) == pd.Timestamp(expected)
 
 
 def test_series_key_without_braces():
-    """A key without item codes is kept whole."""
+    """This function checks that a key without item codes is kept whole."""
     assert snb_client._series_key("EPB@SNB.x") == "EPB@SNB.x"
 
 
@@ -250,20 +250,20 @@ def test_series_key_without_braces():
 
 
 def test_dim_sel_text_forms():
-    """Mappings and text render to the portal's syntax."""
+    """This function checks that mappings and text render to the portal's syntax."""
     assert dim_sel_text({"D0": "M0", "D1": ("EUR1", "USD1")}) == "D0(M0),D1(EUR1,USD1)"
     assert dim_sel_text(" D0(M0), D1(EUR1, USD1) ") == "D0(M0),D1(EUR1,USD1)"
 
 
 @pytest.mark.parametrize("bad", ["D0", "D0()", "(M0)", "D0(M0", {}, {"D0": []}])
 def test_dim_sel_text_rejects(bad):
-    """Malformed selections are refused."""
+    """This function checks that malformed selections are refused."""
     with pytest.raises(ValueError, match="dim_sel"):
         dim_sel_text(bad)
 
 
 def test_selection_for():
-    """Stored series keys rebuild a covering selection."""
+    """This function checks that stored series keys rebuild a covering selection."""
     keys = ["M0.EUR1", "M0.USD1", "M1.EUR1"]
     assert snb_client._selection_for(keys, ["D0", "D1"]) == "D0(M0,M1),D1(EUR1,USD1)"
     assert snb_client._selection_for(["A"], ["D0", "D1"]) is None
@@ -275,7 +275,7 @@ def test_selection_for():
 
 @responses.activate
 def test_dimensions(client):
-    """Groups are flattened into the item's path and label."""
+    """This function checks that groups are flattened into the item's path and label."""
     add_route(f"api/cube/{FX}/dimensions/en", "dims_devkum")
     dims = client.dimensions(FX)
     assert [d.id for d in dims] == ["D0", "D1"]
@@ -287,7 +287,7 @@ def test_dimensions(client):
 
 @responses.activate
 def test_dimensions_frame(client):
-    """The frame lists one row per item."""
+    """This function checks that the frame lists one row per item."""
     add_route(f"api/warehouse/cube/{WAREHOUSE_URL}/dimensions/de", "dims_warehouse")
     with SNBClient(lang="de") as german:
         frame = german.dimensions_frame(WAREHOUSE)
@@ -303,7 +303,7 @@ def test_dimensions_frame(client):
 
 @responses.activate
 def test_last_update(client):
-    """The stamps are parsed; the answer is never cached."""
+    """This function checks that the stamps are parsed; the answer is never cached."""
     add_route(f"api/cube/{FX}/lastUpdate", "lastupdate_devkum")
     stamp = client.last_update(FX)
     assert stamp.cube_id == FX
@@ -313,7 +313,7 @@ def test_last_update(client):
 
 @responses.activate
 def test_cube_info(client):
-    """The page stamp is fetched once, then the info."""
+    """This function checks that the page stamp is fetched once, then the info."""
     add_route("json/application/properties", "properties")
     add_route(
         "json/table/getCubeInfo",
@@ -338,14 +338,14 @@ def test_cube_info(client):
 
 
 def test_cube_info_refuses_warehouse(client):
-    """Warehouse cubes are refused before any request (the firewall blocks them)."""
+    """This function checks that warehouse cubes are refused before any request (the firewall blocks them)."""
     with pytest.raises(ValueError, match="table cubes only"):
         client.cube_info(WAREHOUSE)
 
 
 @responses.activate
 def test_cube_info_sparse(client):
-    """Missing fields are None."""
+    """This function checks that missing fields are None."""
     add_route("json/application/properties", "properties")
     add_route("json/table/getCubeInfo", {"title": "T"})
     info = client.cube_info("x")
@@ -356,14 +356,14 @@ def test_cube_info_sparse(client):
 
 @responses.activate
 def test_selection_without_start_asks_full_history(client):
-    """A dim_sel without start sends fromDate=1000 (else 13 periods come back)."""
+    """This function checks that a dim_sel without start sends fromDate=1000 (else 13 periods come back)."""
     add_route(FX_DATA, "data_devkum", params={"fromDate": "1000", "dimSel": "D0(M0)"})
     assert len(client.get_data(FX, dim_sel="D0(M0)")) == 8
 
 
 @responses.activate
 def test_page_stamp_missing(client):
-    """Properties without a pageViewTime are a ValueError."""
+    """This function checks that properties without a pageViewTime are a ValueError."""
     add_route("json/application/properties", {"applicationId": "x"})
     with pytest.raises(ValueError, match="pageViewTime"):
         client.topics()
@@ -371,7 +371,7 @@ def test_page_stamp_missing(client):
 
 @responses.activate
 def test_topics(client):
-    """The topic tree becomes one row per entry."""
+    """This function checks that the topic tree becomes one row per entry."""
     add_route("json/application/properties", "properties")
     payload = load("topics")
     payload["publicationTopics"].append("junk")
@@ -393,7 +393,7 @@ def test_topics(client):
 
 @responses.activate
 def test_unknown_cube(client):
-    """The portal's 404 (JSON served as text) is CubeNotFoundError."""
+    """This function checks that the portal's 404 (JSON served as text) is CubeNotFoundError."""
     add_route(
         "api/cube/nosuchcube/data/json/en",
         {"code": "404", "message": "Table nosuchcube not found"},
@@ -408,7 +408,7 @@ def test_unknown_cube(client):
 
 @responses.activate
 def test_firewall_page(client):
-    """The firewall's HTML page is SNBBlockedError, not retried."""
+    """This function checks that the firewall's HTML page is SNBBlockedError, not retried."""
     add_route(
         "json/application/properties",
         firewall_page(),
@@ -422,7 +422,7 @@ def test_firewall_page(client):
 
 @responses.activate
 def test_firewall_page_with_success_status(client):
-    """The firewall page is recognised even with HTTP 200."""
+    """This function checks that the firewall page is recognised even with HTTP 200."""
     add_route(FX_DATA, firewall_page(), content_type="text/html")
     with pytest.raises(SNBBlockedError):
         client.get_data(FX)
@@ -430,7 +430,7 @@ def test_firewall_page_with_success_status(client):
 
 @responses.activate
 def test_other_http_error(client):
-    """Other failures are SNBHTTPError with the body's detail."""
+    """This function checks that other failures are SNBHTTPError with the body's detail."""
     add_route(FX_DATA, b"<p>Bad things</p>", status=400, content_type="text/html")
     with pytest.raises(SNBHTTPError, match="Bad things") as info:
         client.get_data(FX)
@@ -439,7 +439,7 @@ def test_other_http_error(client):
 
 @responses.activate
 def test_server_error_is_retried(client, sleeps):
-    """A 503 is retried before succeeding."""
+    """This function checks that a 503 is retried before succeeding."""
     add_route(FX_DATA, {"message": "busy"}, status=503)
     add_route(FX_DATA, "data_devkum")
     assert len(client.get_data(FX)) == 8
@@ -449,7 +449,7 @@ def test_server_error_is_retried(client, sleeps):
 
 @responses.activate
 def test_not_found_without_cube_is_http_error(client):
-    """A 404 on a non-cube endpoint is a plain SNBHTTPError."""
+    """This function checks that a 404 on a non-cube endpoint is a plain SNBHTTPError."""
     add_route("json/application/properties", {"message": "gone"}, status=404)
     with pytest.raises(SNBHTTPError, match="gone") as info:
         client.topics()
@@ -461,7 +461,7 @@ def test_not_found_without_cube_is_http_error(client):
 
 @responses.activate
 def test_cache_opt_in(tmp_path):
-    """With a cache folder, a repeated call is served from disk."""
+    """This function checks that with a cache folder, a repeated call is served from disk."""
     add_route(FX_DATA, "data_devkum")
     with SNBClient(cache_dir=tmp_path / "cache") as cached:
         first = cached.get_data(FX)
@@ -472,7 +472,7 @@ def test_cache_opt_in(tmp_path):
 
 @responses.activate
 def test_default_cache_dir_and_last_update_not_cached():
-    """DEFAULT_CACHE_DIR works; publication stamps always go to the portal."""
+    """This function checks that DEFAULT_CACHE_DIR works; publication stamps always go to the portal."""
     add_route(f"api/cube/{FX}/lastUpdate", "lastupdate_devkum")
     with SNBClient(cache_dir=DEFAULT_CACHE_DIR) as cached:
         cached.last_update(FX)
@@ -482,7 +482,7 @@ def test_default_cache_dir_and_last_update_not_cached():
 
 @responses.activate
 def test_failed_answers_are_not_cached(tmp_path):
-    """An unknown cube, a firewall page and a body that is not JSON are asked again."""
+    """This function checks that an unknown cube, a firewall page and a body that is not JSON are asked again."""
     add_route(
         "api/cube/nosuchcube/data/json/en",
         {"code": "404", "message": "Table nosuchcube not found"},
@@ -504,7 +504,7 @@ def test_failed_answers_are_not_cached(tmp_path):
 
 @responses.activate
 def test_own_user_agent_through_a_callers_session():
-    """The client's User-Agent is sent even when the caller's session has one."""
+    """This function checks that the client's User-Agent is sent even when the caller's session has one."""
     add_route(f"api/cube/{FX}/lastUpdate", "lastupdate_devkum")
     session = requests.Session()
     session.headers["User-Agent"] = "my-app/1.0"
@@ -516,7 +516,7 @@ def test_own_user_agent_through_a_callers_session():
 
 @responses.activate
 def test_request_line_has_the_encoded_query(client, caplog):
-    """Each request is logged at DEBUG with its path and URL-encoded query."""
+    """This function checks that each request is logged at DEBUG with its path and URL-encoded query."""
     add_route(FX_DATA, "data_devkum")
     with caplog.at_level("DEBUG", logger="snb"):
         client.get_data(FX, dim_sel={"D0": "M0", "D1": ["EUR1", "USD1"]})
@@ -527,12 +527,12 @@ def test_request_line_has_the_encoded_query(client, caplog):
 
 
 def test_repr_shows_the_timeout_and_language():
-    """The client describes itself by its class, timeout and language."""
+    """This function checks that the client describes itself by its class, timeout and language."""
     assert repr(SNBClient(timeout=30, lang="de")) == "SNBClient(timeout=30, lang='de')"
 
 
 def test_throttle_is_shared_per_host():
-    """Clients of one host share a throttle history; the port tells hosts apart."""
+    """This function checks that clients of one host share a throttle history; the port tells hosts apart."""
     one, two = SNBClient(), SNBClient(base_url="https://data.snb.ch/")
     assert one._throttle_key() == "data.snb.ch"
     assert one._throttle._state is two._throttle._state
@@ -543,7 +543,7 @@ def test_throttle_is_shared_per_host():
 
 @responses.activate
 def test_requests_are_spaced(client, sleeps):
-    """Consecutive requests wait for the one-per-second budget."""
+    """This function checks that consecutive requests wait for the one-per-second budget."""
     add_route(f"api/cube/{FX}/lastUpdate", "lastupdate_devkum")
     client.last_update(FX)
     client.last_update(FX)
@@ -555,7 +555,7 @@ def test_requests_are_spaced(client, sleeps):
 
 @responses.activate
 def test_exports(client, tmp_path):
-    """CSV, Excel and Parquet go through wrapkit's writer."""
+    """This function checks that CSV, Excel and Parquet go through wrapkit's writer."""
     for _ in range(3):
         add_route(FX_DATA, "data_devkum")
     assert client.to_csv(tmp_path / "a.csv", FX) == 8

@@ -1,17 +1,18 @@
-"""Typed records for the SNB data portal's metadata answers.
+"""
+This module defines typed records for the SNB data portal's metadata answers.
 
 Every model is a frozen dataclass built by a ``from_dict``/``from_payload``
 class method from the decoded JSON, and keeps that JSON in ``raw`` so nothing
 the portal sends is lost.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import html
-import re
-from dataclasses import dataclass, field
-from datetime import date, datetime
-from typing import Any
+import html  # For unescaping HTML entities
+import re  # For stripping tags and parsing stamps
+from dataclasses import dataclass, field  # For the immutable records and their defaults
+from datetime import date, datetime  # For the publication dates and stamps
+from typing import Any  # For the raw JSON payloads
 
 # The portal's compact timestamps: ``20250804_1430`` (lastUpdate) and
 # ``20261211_170257`` (the application's pageViewTime), Swiss local time.
@@ -22,7 +23,8 @@ _TAG = re.compile(r"<[^>]+>")
 
 
 def portal_stamp(text: str) -> datetime:
-    """Parse one of the portal's compact timestamps.
+    """
+    This function parses one of the portal's compact timestamps.
 
     Args:
         text: ``YYYYMMDD_HHMM`` or ``YYYYMMDD_HHMMSS``.
@@ -44,7 +46,8 @@ def portal_stamp(text: str) -> datetime:
 
 
 def plain_text(markup: str) -> str:
-    """Turn a note's HTML into one line of plain text.
+    """
+    This function turns a note's HTML into one line of plain text.
 
     Args:
         markup: The note as the portal sends it.
@@ -57,7 +60,8 @@ def plain_text(markup: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class LastUpdate:
-    """When a cube was last edited and published (``/lastUpdate``).
+    """
+    This class records when a cube was last edited and published (``/lastUpdate``).
 
     Attributes:
         cube_id: The cube id asked for.
@@ -74,7 +78,8 @@ class LastUpdate:
 
     @classmethod
     def from_dict(cls, cube_id: str, data: dict[str, Any]) -> LastUpdate:
-        """Build the record from the ``/lastUpdate`` answer.
+        """
+        This method builds the record from the ``/lastUpdate`` answer.
 
         Args:
             cube_id: The cube id asked for.
@@ -93,7 +98,8 @@ class LastUpdate:
 
 @dataclass(frozen=True, slots=True)
 class DimensionItem:
-    """One selectable item (a leaf) of a cube dimension.
+    """
+    This class is one selectable item (a leaf) of a cube dimension.
 
     Attributes:
         id: The item code used in the data and in ``dim_sel`` (``"EUR1"``).
@@ -107,7 +113,8 @@ class DimensionItem:
 
     @property
     def label(self) -> str:
-        """The full label, groups first, as the data answers spell it.
+        """
+        This method returns the full label, groups first, as the data answers spell it.
 
         Returns:
             ``"Europe - EUR 1"``; just the name when there is no group.
@@ -117,7 +124,8 @@ class DimensionItem:
 
 @dataclass(frozen=True, slots=True)
 class Dimension:
-    """A dimension of a cube (``/dimensions``).
+    """
+    This class is a dimension of a cube (``/dimensions``).
 
     Attributes:
         id: The dimension id (``"D0"``; warehouse cubes use names such as
@@ -132,7 +140,8 @@ class Dimension:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Dimension:
-        """Build a dimension, flattening its group tree to the leaves.
+        """
+        This method builds a dimension, flattening its group tree to the leaves.
 
         Args:
             data: One entry of the answer's ``dimensions``.
@@ -166,7 +175,8 @@ class Dimension:
 
 @dataclass(frozen=True, slots=True)
 class CubeInfo:
-    """A cube's descriptive metadata (the portal's ``getCubeInfo``).
+    """
+    This class holds a cube's descriptive metadata (the portal's ``getCubeInfo``).
 
     Attributes:
         cube_id: The cube id asked for.
@@ -192,7 +202,8 @@ class CubeInfo:
 
     @classmethod
     def from_dict(cls, cube_id: str, data: dict[str, Any]) -> CubeInfo:
-        """Build the record from the ``getCubeInfo`` answer.
+        """
+        This method builds the record from the ``getCubeInfo`` answer.
 
         Args:
             cube_id: The cube id asked for.
@@ -221,7 +232,8 @@ class CubeInfo:
 
 
 def _text_or_none(value: Any) -> str | None:
-    """Return ``value`` as text, or ``None`` when it is missing or blank.
+    """
+    This function returns ``value`` as text, or ``None`` when it is missing or blank.
 
     Args:
         value: A JSON value.

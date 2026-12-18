@@ -1,29 +1,35 @@
-"""Tests for the ``snb`` command line (python-fire), driven through ``main``."""
+"""This module tests the ``snb`` command line (python-fire), driven through ``main``."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import io
-import logging
-import sys
+import io  # For in-memory text and byte streams
+import logging  # For log levels and the package logger
+import sys  # For the standard streams
 
-import pandas as pd
-import pytest
-import responses
+import pandas as pd  # For reading the printed CSV
+import pytest  # For parametrising and raises
+import responses  # For mocking the portal
 
-import snb.cli as snb_cli
-from snb.cli import _dim_sel, _lookback_days, _names, cli, main
-from tests.conftest import FX, add_route
+import snb.cli as snb_cli  # For the CLI facade and UTF-8 pipes
+from snb.cli import (
+    _dim_sel,  # For the dimSel flag parser
+    _lookback_days,  # For the look-back parser
+    _names,  # For the cube names parser
+    cli,  # For the console script
+    main,  # For the CLI entry point
+)
+from tests.conftest import FX, add_route  # For the FX cube id and mocked routes
 
 FX_DATA = f"api/cube/{FX}/data/json/en"
 
 
 def test_names_are_flattened():
-    """Fire's tuples and lists of ids are unpacked."""
+    """This function checks that Fire's tuples and lists of ids are unpacked."""
     assert _names(("a", ("b", "c"), ["d"])) == ["a", "b", "c", "d"]
 
 
 def test_dim_sel_flag_forms():
-    """Text, dicts and tuples are all read."""
+    """This function checks that text, dicts and tuples are all read."""
     assert _dim_sel(None) is None
     assert _dim_sel("D0(M0)") == "D0(M0)"
     assert _dim_sel({"D0": "M0"}) == {"D0": "M0"}
@@ -32,14 +38,14 @@ def test_dim_sel_flag_forms():
 
 @pytest.mark.parametrize("bad", ["7", 7.5, True])
 def test_lookback_days_must_be_whole(bad):
-    """Only a whole number of days is accepted."""
+    """This function checks that only a whole number of days is accepted."""
     with pytest.raises(ValueError, match="lookback-days"):
         _lookback_days(bad)
 
 
 @responses.activate
 def test_data(capsys):
-    """``snb data`` prints CSV and returns it, with filters passed on."""
+    """This function checks that ``snb data`` prints CSV and returns it, with filters passed on."""
     add_route(
         FX_DATA,
         "data_devkum",
@@ -64,7 +70,7 @@ def test_data(capsys):
 
 @responses.activate
 def test_data_wide_labels():
-    """``--wide --labels`` names the columns by description."""
+    """This function checks that ``--wide --labels`` names the columns by description."""
     add_route(FX_DATA, "data_devkum")
     out = main(["data", FX, "--wide", "--labels"])
     assert "Monthly average | Europe - EUR 1" in out.splitlines()[0]
@@ -72,7 +78,7 @@ def test_data_wide_labels():
 
 @responses.activate
 def test_dimensions_and_last_update():
-    """Metadata subcommands render text and dicts."""
+    """This function checks that metadata subcommands render text and dicts."""
     add_route(f"api/cube/{FX}/dimensions/en", "dims_devkum")
     add_route(f"api/cube/{FX}/lastUpdate", "lastupdate_devkum")
     out = main(["dimensions", FX])
@@ -87,7 +93,7 @@ def test_dimensions_and_last_update():
 
 @responses.activate
 def test_info_and_topics():
-    """``info`` lists the notes; ``topics`` prints CSV."""
+    """This function checks that ``info`` lists the notes; ``topics`` prints CSV."""
     add_route("json/application/properties", "properties")
     add_route("json/table/getCubeInfo", "cubeinfo_rendoblim")
     add_route("json/topic/getTopicsWithRootSubTopics", "topics")
@@ -100,7 +106,7 @@ def test_info_and_topics():
 
 @responses.activate
 def test_info_without_optional_fields():
-    """Missing fields render as empty text."""
+    """This function checks that missing fields render as empty text."""
     add_route("json/application/properties", "properties")
     add_route("json/table/getCubeInfo", {"title": "T"})
     info = main(["info", "x"])
@@ -110,7 +116,7 @@ def test_info_without_optional_fields():
 
 @responses.activate
 def test_file_commands(tmp_path):
-    """to-csv, to-excel and to-parquet report what they wrote."""
+    """This function checks that to-csv, to-excel and to-parquet report what they wrote."""
     for _ in range(3):
         add_route(FX_DATA, "data_devkum")
     out = tmp_path / "fx.csv"
@@ -123,7 +129,7 @@ def test_file_commands(tmp_path):
 
 @responses.activate
 def test_update_csv(tmp_path):
-    """``update-csv`` creates the file, then skips an unchanged cube."""
+    """This function checks that ``update-csv`` creates the file, then skips an unchanged cube."""
     add_route(f"api/cube/{FX}/lastUpdate", "lastupdate_devkum")
     add_route(FX_DATA, "data_devkum")
     path = tmp_path / "fx.csv"
@@ -134,7 +140,7 @@ def test_update_csv(tmp_path):
 
 
 def test_cache_dir_flag(tmp_path):
-    """``--cache-dir`` turns the cache on; ``--no-cache`` wins over it."""
+    """This function checks that ``--cache-dir`` turns the cache on; ``--no-cache`` wins over it."""
     cached = snb_cli.SNBCLI(cache_dir=str(tmp_path / "c"))._client()
     assert cached._cache is not None
     plain = snb_cli.SNBCLI(cache_dir=str(tmp_path / "c"), no_cache=True)._client()
@@ -143,7 +149,7 @@ def test_cache_dir_flag(tmp_path):
 
 @responses.activate
 def test_expected_error_exits_1(capsys):
-    """An unknown cube prints a one-line error and exits 1."""
+    """This function checks that an unknown cube prints a one-line error and exits 1."""
     add_route(
         "api/cube/nope/data/json/en",
         {"code": "404", "message": "Table nope not found"},
@@ -157,7 +163,7 @@ def test_expected_error_exits_1(capsys):
 
 
 def test_log_level_and_file(tmp_path):
-    """The logging flags attach handlers to the package logger."""
+    """This function checks that the logging flags attach handlers to the package logger."""
     log_file = tmp_path / "snb.log"
     snb_cli.SNBCLI(log_level="info", log_file=str(log_file))
     handlers = [
@@ -171,14 +177,14 @@ def test_log_level_and_file(tmp_path):
 
 
 def test_cli_returns_none(monkeypatch):
-    """The console-script entry point drops the command's value."""
+    """This function checks that the console-script entry point drops the command's value."""
     monkeypatch.setattr(snb_cli, "main", lambda: "output")
     monkeypatch.setattr(snb_cli, "_utf8_pipes", lambda: None)
     assert cli() is None
 
 
 def test_utf8_pipes(monkeypatch):
-    """Redirected streams are switched to UTF-8; consoles are left alone."""
+    """This function checks that redirected streams are switched to UTF-8; consoles are left alone."""
     piped = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
     monkeypatch.setattr(sys, "__stdout__", piped)
     monkeypatch.setattr(sys, "__stderr__", None)
