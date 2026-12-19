@@ -7,6 +7,7 @@ import json  # For reading the state file
 import pandas as pd  # For reading back the CSV
 import pytest  # For approximate comparisons and raises
 import responses  # For mocking the portal
+from wrapkit.incremental import SchemaChangeError  # For the refused column change
 
 from snb.client import STATE_SUFFIX  # For the state file suffix
 from tests.conftest import (
@@ -115,6 +116,24 @@ def test_republished_without_changes(client, tmp_path):
     assert path.read_bytes() == before
     state = json.loads((tmp_path / f"fx.csv{STATE_SUFFIX}").read_text("utf-8"))
     assert state[FX] == "20261211_1430"
+
+
+@responses.activate
+def test_other_columns_are_refused(client, tmp_path):
+    """This function checks that a stored CSV with other columns raises SchemaChangeError and is left alone."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)
+    stored = pd.read_csv(path)
+    stored["source"] = "manual"
+    stored.to_csv(path, index=False)
+    before = path.read_bytes()
+    responses.reset()
+    add_route(FX_LAST, _stamp("20261211_1430"))
+    add_route(FX_DIMS, "dims_devkum")
+    add_route(FX_DATA, "data_devkum")
+    with pytest.raises(SchemaChangeError, match="source"):
+        client.update_csv(path)
+    assert path.read_bytes() == before
 
 
 @responses.activate
