@@ -31,7 +31,10 @@ from wrapkit.frames import (
     tidy_frame,  # For the shared tidy shape
 )
 from wrapkit.http import RateLimit, RetryPolicy  # For the request limit and retries
-from wrapkit.incremental import read_existing, select_new, upsert  # For the CSV updates
+from wrapkit.incremental import (
+    read_existing,  # For reading the stored CSV
+    update_frame,  # For updating the CSV
+)
 from wrapkit.io import write_frame  # For the CSV/Excel/Parquet writers
 from wrapkit.log import package_logger  # For the package logger
 
@@ -762,7 +765,10 @@ class SNBClient(BaseClient):
         recent figures. Rows are upserted on cube, series and date: new dates
         are appended, revised values overwrite stored ones, older history is
         kept as stored. Cubes not yet in the file are added in full. The CSV is
-        left untouched when nothing is new or revised.
+        left untouched when nothing is new or revised. The update is wrapkit's
+        ``update_frame``: the CSV has the same bytes on every run, and a
+        stored file with other columns than the tidy shape raises
+        ``wrapkit.incremental.SchemaChangeError``.
 
         Args:
             path: The CSV file to create or update.
@@ -829,35 +835,32 @@ class SNBClient(BaseClient):
             if fresh_parts
             else empty_tidy(TIDY_DIMS)
         )
-        keys = ["cube_id", "series_key", "date"]
-        changed = select_new(
-            fresh,
-            existing_df,
-            keys,
-            ["value", "unit", "description"],
-            date_cols=["date"],
-        )
-        if changed.empty and existed:
+        if fresh.empty and existed:
+            # Nothing fetched (every cube unchanged): the CSV is left as it is.
             _write_state(state_path, state)
             _log.info("%s is already up to date", csv_path)
-            return changed
-        combined = (
-            changed
-            if existing_df.empty
-            else upsert(existing_df, changed, keys, date_cols=["date"])
+            return fresh
+        result = update_frame(
+            csv_path,
+            fresh,
+            ["cube_id", "series_key", "date"],
+            [*TIDY_DIMS, "date"],
+            value_cols=["value", "unit", "description"],
+            number_cols=["value"],
         )
-        write_frame(tidy_frame(combined, TIDY_DIMS), csv_path, "csv")
         _write_state(state_path, state)
-        if existed:
+        if result.created:
+            _log.info("Created %s with %d rows", csv_path, result.rows)
+        elif not result.written:
+            _log.info("%s is already up to date", csv_path)
+        else:
             _log.info(
                 "Added or revised %d observations in %s (%d rows total)",
-                len(changed),
+                len(result.changes),
                 csv_path,
-                len(combined),
+                result.rows,
             )
-        else:
-            _log.info("Created %s with %d rows", csv_path, len(combined))
-        return changed
+        return result.changes
 
     def _fetch_for_update(
         self,

@@ -102,7 +102,10 @@ to the CSV (`<name>.csv.snb.json`). For a republished cube it fetches the
 series the file holds from `lookback_days` (730, two years, by default) before
 their last stored date, appends new periods and overwrites values the SNB has
 revised. Older history is kept as stored; cubes not yet in the file are added
-in full; if nothing changed, the CSV is not touched.
+in full; if nothing changed, the CSV is not touched. The update is wrapkit's
+`update_frame`, so the same data gives the same bytes on every run. A stored
+file with other columns than the tidy shape raises
+`wrapkit.incremental.SchemaChangeError` instead of losing them.
 
 ```python
 client = SNBClient()
