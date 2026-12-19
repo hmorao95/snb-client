@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
 ### Changed
 
 - Every import carries a comment on what the module uses it for, and every
@@ -97,5 +99,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   synthetic numbers), one optional live smoke test, Sphinx docs, CI, docs and
   release-triggered publish workflows.
 
-[Unreleased]: https://github.com/hmorao95/snb-client/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/hmorao95/snb-client/releases/tag/v0.1.0
+[Unreleased]: https://github.com/hmorao95/snb-client/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/hmorao95/snb-client/compare/a8c4cfe4dbb2...v0.2.0
+[0.1.0]: https://github.com/hmorao95/snb-client/tree/a8c4cfe4dbb2
