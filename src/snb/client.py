@@ -303,7 +303,8 @@ class SNBClient(BaseClient):
             path: The path below the base URL, without a leading slash.
             params: The query parameters, in order.
             cache: Whether the answer may come from, and go to, the disk
-                cache (publication stamps and session stamps never do).
+                cache (publication stamps, session stamps and what
+                :meth:`update_csv` downloads never do).
             cube_id: The cube the request is about, named in a not-found
                 error.
 
@@ -391,8 +392,23 @@ class SNBClient(BaseClient):
             One :class:`Dimension` per dimension, in the order the data keys
             use; each lists its leaf items with their group path.
         """
+        return self._dimensions(cube, cache=True)
+
+    def _dimensions(self, cube: str, *, cache: bool) -> list[Dimension]:
+        """
+        This method does the work of :meth:`dimensions`, with or without the cache.
+
+        Args:
+            cube: A table or warehouse cube id.
+            cache: Whether the answer may come from, and go to, the disk cache.
+
+        Returns:
+            The cube's dimensions.
+        """
         cube_id, root = _cube_root(cube)
-        data = _as_dict(self._get(f"{root}/dimensions/{self.lang}", cube_id=cube_id))
+        data = _as_dict(
+            self._get(f"{root}/dimensions/{self.lang}", cache=cache, cube_id=cube_id)
+        )
         dims = [
             Dimension.from_dict(d)
             for d in data.get("dimensions") or []
@@ -541,6 +557,33 @@ class SNBClient(BaseClient):
 
         Raises:
             ValueError: If the answer has no ``timeseries`` list.
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _data_raw
+        return self._data_raw(cube, start=start, end=end, dim_sel=dim_sel, cache=True)
+
+    def _data_raw(
+        self,
+        cube: str,
+        *,
+        start: str | None,
+        end: str | None,
+        dim_sel: str | Mapping[str, str | Iterable[str]] | None,
+        cache: bool,
+    ) -> dict[str, Any]:
+        """
+        This method does the work of :meth:`get_data_raw`, with or without the cache.
+
+        Args:
+            cube: A table or warehouse cube id.
+            start: The first period.
+            end: The last period.
+            dim_sel: The items to keep.
+            cache: Whether the answer may come from, and go to, the disk cache.
+
+        Returns:
+            ``{"timeseries": [...]}`` as the portal sends it.
+
+        Raises:
+            ValueError: If the answer has no ``timeseries`` list.
         """
         cube_id, root = _cube_root(cube)
         params: list[tuple[str, str]] = []
@@ -555,7 +598,9 @@ class SNBClient(BaseClient):
         if dim_sel is not None:
             params.append(("dimSel", dim_sel_text(dim_sel)))
         data = _as_dict(
-            self._get(f"{root}/data/json/{self.lang}", params, cube_id=cube_id)
+            self._get(
+                f"{root}/data/json/{self.lang}", params, cache=cache, cube_id=cube_id
+            )
         )
         if not isinstance(data.get("timeseries"), list):
             msg = f"Unexpected SNB answer for cube {cube_id}: no 'timeseries' list."
@@ -638,8 +683,37 @@ class SNBClient(BaseClient):
         Raises:
             ValueError: If ``dim_sel`` is malformed or a date is not a period.
         """  # ruff: ignore[extraneous-docstring-exception] - raised by the helpers
+        frame = self._tidy_data(cube, start=start, end=end, dim_sel=dim_sel, cache=True)
+        if wide:
+            frame = _to_wide(frame, labels=labels)
+        return _to_polars(frame, "snb-client") if as_polars else frame
+
+    def _tidy_data(
+        self,
+        cube: str,
+        *,
+        start: str | None = None,
+        end: str | None = None,
+        dim_sel: str | Mapping[str, str | Iterable[str]] | None = None,
+        cache: bool,
+    ) -> pd.DataFrame:
+        """
+        This method fetches a cube's data in the tidy shape, with or without the cache.
+
+        Args:
+            cube: A table or warehouse cube id (see :meth:`get_data`).
+            start: First period (see :meth:`get_data`).
+            end: Last period (see :meth:`get_data`).
+            dim_sel: Items to keep (see :meth:`get_data`).
+            cache: Whether the answer may come from, and go to, the disk cache.
+
+        Returns:
+            The tidy long shape (see :meth:`get_data`).
+        """
         cube_id, _ = _cube_root(cube)
-        payload = self.get_data_raw(cube, start=start, end=end, dim_sel=dim_sel)
+        payload = self._data_raw(
+            cube, start=start, end=end, dim_sel=dim_sel, cache=cache
+        )
         frame = _to_tidy(cube_id, payload)
         if frame.empty:
             _log.warning("Cube %s returned no observations for this selection", cube_id)
@@ -649,9 +723,7 @@ class SNBClient(BaseClient):
             frame["series_key"].nunique(),
             cube_id,
         )
-        if wide:
-            frame = _to_wide(frame, labels=labels)
-        return _to_polars(frame, "snb-client") if as_polars else frame
+        return frame
 
     def to_csv(
         self,
@@ -756,7 +828,9 @@ class SNBClient(BaseClient):
 
         Each cube's publication stamp (:meth:`last_update`, one small request)
         is kept in a ``<path>.snb.json`` file next to the CSV; a cube whose
-        stamp has not changed since the last run is not downloaded again.
+        stamp has not changed since the last run is not downloaded again. A
+        download never uses the cache (``cache_dir``), whose answers may be
+        older than the stamp.
 
         On the first run (file missing) the cubes' data are written in full
         (``dim_sel`` limits the items). Later runs fetch, for each changed
@@ -875,7 +949,9 @@ class SNBClient(BaseClient):
         A cube not yet stored is fetched in full with ``dim_sel``. A stored
         cube is fetched from the look-back date on, for the items its stored
         series use (rebuilt into a ``dimSel`` from the cube's dimensions), and
-        only its stored series are kept.
+        only its stored series are kept. No answer comes from the cache: the
+        caller records the publication stamp it has just read, and an answer
+        cached before that publication would be recorded as current.
 
         Args:
             cube_id: The canonical cube id.
@@ -887,12 +963,15 @@ class SNBClient(BaseClient):
             The fetched rows in the tidy shape.
         """
         if stored.empty:
-            return self.get_data(cube_id, dim_sel=dim_sel)
+            return self._tidy_data(cube_id, dim_sel=dim_sel, cache=False)
         last = stored.dropna(subset=["date"]).groupby("series_key")["date"].max()
         since = (pd.Timestamp(last.min()) - pd.Timedelta(days=lookback_days)).date()
         keys = sorted({str(k) for k in stored["series_key"].unique()})
-        selection = _selection_for(keys, [d.id for d in self.dimensions(cube_id)])
-        fresh = self.get_data(cube_id, start=since.isoformat(), dim_sel=selection)
+        dims = self._dimensions(cube_id, cache=False)
+        selection = _selection_for(keys, [d.id for d in dims])
+        fresh = self._tidy_data(
+            cube_id, start=since.isoformat(), dim_sel=selection, cache=False
+        )
         kept = fresh[fresh["series_key"].isin(keys)].reset_index(drop=True)
         _log.debug(
             "Cube %s: %d rows since %s for %d stored series",

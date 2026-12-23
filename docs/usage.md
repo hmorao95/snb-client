@@ -121,7 +121,8 @@ the SNB's current data. To keep answers on disk for six hours
 (`cache_ttl=6 * 3600`), pass a folder with `cache_dir="..."` (CLI
 `--cache-dir`), or `cache_dir=wrapkit.cache.DEFAULT_CACHE_DIR` for
 `~/.cache/snb`. Only successful answers are stored, unaltered. Publication
-stamps are never cached.
+stamps are never cached, and `update_csv` never reads its data from the cache:
+an answer cached before a publication would otherwise be stored as the new one.
 
 ## Request limits
 
