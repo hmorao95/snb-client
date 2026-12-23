@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- With a cache (`cache_dir`, off by default), `update_csv` could store old
+  data as the new publication: when the same data request had been cached
+  before the SNB published, it took the cached answer but recorded the new
+  publication stamp, so later runs skipped the cube as unchanged and the new
+  figures stayed missing until the next publication. `force=True` read the
+  cache too. `update_csv` now always downloads from the portal. A CSV updated
+  with a cache may lack figures: run `update_csv(path, force=True)` once.
+
 ### Changed
 
 - `update_csv` runs on wrapkit's shared update, `wrapkit.incremental.update_frame`,

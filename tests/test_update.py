@@ -3,12 +3,14 @@
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import json  # For reading the state file
+from typing import Any  # For the decoded answers
 
 import pandas as pd  # For reading back the CSV
 import pytest  # For approximate comparisons and raises
 import responses  # For mocking the portal
 from wrapkit.incremental import SchemaChangeError  # For the refused column change
 
+from snb import SNBClient  # For a client with a cache
 from snb.client import STATE_SUFFIX  # For the state file suffix
 from tests.conftest import (
     FX,  # For the FX cube id
@@ -116,6 +118,49 @@ def test_republished_without_changes(client, tmp_path):
     assert path.read_bytes() == before
     state = json.loads((tmp_path / f"fx.csv{STATE_SUFFIX}").read_text("utf-8"))
     assert state[FX] == "20261211_1430"
+
+
+def _with_december() -> dict[str, Any]:
+    """This function returns the FX answer with December 2026 added to EUR."""
+    fresh: dict[str, Any] = load("data_devkum")
+    fresh["timeseries"][0]["values"].append({"date": "2026-12", "value": 1.8})
+    return fresh
+
+
+@responses.activate
+def test_first_run_ignores_older_cached_data(tmp_path):
+    """This function checks that data cached before a publication are not stored under its stamp."""
+    path = tmp_path / "fx.csv"
+    with SNBClient(cache_dir=tmp_path / "cache") as client:
+        add_route(FX_DATA, "data_devkum")
+        assert len(client.get_data(FX)) == 8
+        responses.reset()
+        # The SNB publishes December; the cached answer is still fresh.
+        add_route(FX_LAST, _stamp("20270104_1430"))
+        add_route(FX_DATA, _with_december())
+        assert len(client.get_data(FX)) == 8  # from the cache
+        assert len(client.update_csv(path, FX)) == 9
+    assert (pd.read_csv(path)["date"] == "2026-12-01").sum() == 1
+
+
+@responses.activate
+def test_later_run_ignores_cached_answers(tmp_path):
+    """This function checks that an update of a stored cube, forced or not, asks the portal every time."""
+    path = tmp_path / "fx.csv"
+    with SNBClient(cache_dir=tmp_path / "cache") as client:
+        _first_run(client, path)
+        for stamp, answer, added in (
+            ("20261211_1430", "data_devkum", 0),
+            ("20270104_1430", _with_december(), 1),
+        ):
+            responses.reset()
+            add_route(FX_LAST, _stamp(stamp))
+            add_route(FX_DIMS, "dims_devkum")
+            add_route(FX_DATA, answer)
+            assert len(client.update_csv(path)) == added
+            assert len(responses.calls) == 3  # stamp, dimensions and data
+        assert client.update_csv(path, force=True).empty
+        assert len(responses.calls) == 6
 
 
 @responses.activate

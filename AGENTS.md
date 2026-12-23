@@ -133,7 +133,8 @@ German words from the API that codespell mistakes for typos go in
   `SNBClient._check` (error mapping, firewall page first; a 404 passes so
   `_get` can name the cube), then the cache store, which `_cacheable` limits
   to successful JSON answers. `_announce` logs the URL-encoded query.
-  `lastUpdate` and the application properties are never cached.
+  `lastUpdate` and the application properties are never cached, nor is
+  anything `update_csv` downloads (it records the stamp with the data).
 - **Cache**: off by default (`cache_dir=None`, the owner's choice). A caller
   opts in with a folder or wrapkit's `DEFAULT_CACHE_DIR` (`~/.cache/snb`);
   six-hour TTL, whole answers stored in wrapkit's format. Keep the default
