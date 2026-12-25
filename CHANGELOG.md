@@ -40,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   another one raises a `ValueError` that names both. The rows of a CSV are
   ordered by cube, series and date, so a label the SNB renames no longer puts
   recent rows before older ones. Wrong since 0.1.0.
+- On Windows, `snb data`, `snb dimensions` and `snb topics` wrote a blank line
+  after every row when their output was redirected to a file. The numbers were
+  right.
 
 ### Changed
 

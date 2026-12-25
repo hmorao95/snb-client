@@ -71,6 +71,21 @@ def test_data(capsys):
 
 
 @responses.activate
+def test_printed_csv_has_no_blank_lines(capsys):
+    """This function checks that printed CSV uses plain line ends, which the console turns into the system's."""
+    add_route(FX_DATA, "data_devkum")
+    add_route(FX_DIMS, "dims_devkum")
+    add_route("json/application/properties", "properties")
+    add_route("json/topic/getTopicsWithRootSubTopics", "topics")
+    for command, rows in ((["data", FX], 8), (["dimensions", FX], 5), (["topics"], 4)):
+        main(command)
+        printed = capsys.readouterr().out
+        assert "\r" not in printed
+        assert printed.endswith("\n")
+        assert len(printed.removesuffix("\n").split("\n")) == rows + 1
+
+
+@responses.activate
 def test_data_wide_labels():
     """This function checks that ``--wide --labels`` names the columns by description."""
     add_route(FX_DATA, "data_devkum")
