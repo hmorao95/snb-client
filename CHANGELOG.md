@@ -32,6 +32,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   multiplied by ten to the power of the scale and agree with the `unit`
   column. Table cubes (`devkum`, `rendoblim`) name the magnitude in the unit
   and do not change; neither does `get_data_raw`. Wrong since 0.1.0.
+- `update_csv` mixed two languages in one series when a file was updated with
+  another `lang` than it was made with (for example without `--lang de` on the
+  second run): the rows of the last two years got the new labels and units,
+  were reported as revised although no number had changed, and could end up
+  before the older rows. The language is now kept in the `.snb.json` file, and
+  another one raises a `ValueError` that names both. The rows of a CSV are
+  ordered by cube, series and date, so a label the SNB renames no longer puts
+  recent rows before older ones. Wrong since 0.1.0.
 
 ### Changed
 
@@ -40,8 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a file never mixes both magnitudes.
 - After the upgrade, the first `update_csv` of an existing file downloads each
   cube once even if the SNB has not republished it, to check the stored
-  values. Entries in the `.snb.json` file are now objects
-  (`{"published": ...}`); files of earlier versions are read as before.
+  values and labels. A file whose labels or units differ from the portal's
+  current ones (another language, or a label renamed by the SNB) is then
+  refused. Entries in the `.snb.json` file are now objects
+  (`{"published": ..., "lang": ...}`); files of earlier versions are read as
+  before.
 - A call with `start`, `end` or `dim_sel` costs one more small request, for the
   cube's dimensions (cached like any other answer when you use a cache).
 - A `dim_sel` that names a dimension the cube does not have raises a
@@ -61,6 +72,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1,000 (or by 1,000,000 for the turnover cube) gives the same numbers.
   `update_csv` alone cannot repair a file, since it rewrites only the last two
   years.
+- CSV files updated with another language than the one they were made with
+  (look for two descriptions of one `series_key`): delete the file and fetch
+  it again. Their numbers are right.
 
 ## [0.3.0] - 2026-12-24
 

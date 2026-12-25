@@ -54,7 +54,7 @@ def test_first_run_writes_file_and_state(client, tmp_path):
     assert stored.columns.tolist()[:3] == ["date", "cube_id", "series_key"]
     assert len(stored) == 8
     state = json.loads((tmp_path / f"fx.csv{STATE_SUFFIX}").read_text("utf-8"))
-    assert state == {FX: {"published": "20261201_1430"}}
+    assert state == {FX: {"lang": "en", "published": "20261201_1430"}}
 
 
 @responses.activate
@@ -342,6 +342,92 @@ def test_old_file_stays_unchecked_while_a_series_is_missing(client, tmp_path):
     _serve_banks("20270601_0900")
     with pytest.raises(ValueError, match="scale"):
         client.update_csv(path)
+
+
+def _relabelled(name="Monatsmittel", unit="Kurse in CHF"):
+    """This function returns the FX answer with other labels and unit texts, as another language has."""
+    answer = load("data_devkum")
+    for series in answer["timeseries"]:
+        series["header"][0]["dimItem"] = name
+        series["metadata"]["unit"] = unit
+    return answer
+
+
+def _serve_german(stamp):
+    """This function serves the FX cube to a client with lang="de"."""
+    responses.reset()
+    add_route(FX_LAST, _stamp(stamp))
+    add_route(f"api/cube/{FX}/dimensions/de", "dims_devkum")
+    add_route(f"api/cube/{FX}/data/json/de", _relabelled())
+
+
+@pytest.mark.parametrize("stamp", ["20261201_1430", "20261211_1430"])
+@responses.activate
+def test_other_language_is_refused(client, tmp_path, stamp):
+    """This function checks that a file keeps one language: another one is refused by name, before any request."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)
+    before = path.read_bytes()
+    _serve_german(stamp)
+    with (
+        SNBClient(lang="de") as german,
+        pytest.raises(ValueError, match=r"'en'.*'de'.*[Dd]elete the file"),
+    ):
+        german.update_csv(path)
+    assert path.read_bytes() == before
+    assert len(responses.calls) == 0
+
+
+@responses.activate
+def test_other_language_in_an_old_file_is_refused(client, tmp_path):
+    """This function checks that a file whose language was not recorded is judged by its labels."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)
+    state_path = _as_stored_before(path)
+    before = (path.read_bytes(), state_path.read_bytes())
+    _serve_german("20261211_1430")
+    with (
+        SNBClient(lang="de") as german,
+        pytest.raises(ValueError, match=r"M0\.EUR1.*Monthly average.*Monatsmittel"),
+    ):
+        german.update_csv(path)
+    assert (path.read_bytes(), state_path.read_bytes()) == before
+
+
+@responses.activate
+def test_language_is_recorded(client, tmp_path):
+    """This function checks that the state file names the language, also for an old file once it is checked."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)
+    entry = {FX: {"lang": "en", "published": "20261201_1430"}}
+    state_path = path.with_name(path.name + STATE_SUFFIX)
+    assert json.loads(state_path.read_text("utf-8")) == entry
+    _as_stored_before(path)
+    responses.reset()
+    add_route(FX_LAST, "lastupdate_devkum")
+    add_route(FX_DIMS, "dims_devkum")
+    add_route(FX_DATA, "data_devkum")
+    client.update_csv(path)
+    assert json.loads(state_path.read_text("utf-8")) == entry
+
+
+@responses.activate
+def test_renamed_label_keeps_dates_in_order(client, tmp_path):
+    """This function checks that a label the SNB renames does not put the recent rows before the older ones."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)
+    responses.reset()
+    add_route(FX_LAST, _stamp("20261211_1430"))
+    add_route(FX_DIMS, "dims_devkum")
+    answer = _relabelled("Average", "Rates at 11 am. in CHF")
+    for series in answer["timeseries"]:
+        del series["values"][0]
+    add_route(FX_DATA, answer)
+    client.update_csv(path, lookback_days=30)
+    stored = pd.read_csv(path)
+    for _, rows in stored.groupby("series_key"):
+        assert rows["date"].is_monotonic_increasing
+        assert rows["description"].nunique() == 2
 
 
 def test_state_file_unreadable_means_download(tmp_path):

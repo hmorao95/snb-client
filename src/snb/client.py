@@ -100,8 +100,9 @@ FULL_HISTORY_FROM = "1000"
 
 #: Suffix of the file :meth:`SNBClient.update_csv` keeps next to a CSV, holding
 #: each cube's publication stamp so unchanged cubes are not downloaded again.
-#: An entry is ``{"published": stamp}``; up to version 0.3.0 it was the bare
-#: stamp, which marks rows whose scale was not applied.
+#: An entry is ``{"published": stamp, "lang": language}``; up to version 0.3.0
+#: it was the bare stamp, which marks rows whose scale was not applied and
+#: whose language is not known.
 STATE_SUFFIX = ".snb.json"
 
 # The package logger. As a library it only emits records; its NullHandler keeps
@@ -870,6 +871,10 @@ class SNBClient(BaseClient):
         has not changed, and its file is refused when its values lack the
         scale.
 
+        A cube's rows keep the language they were first fetched in: the file
+        is refused when the client's ``lang`` is another one, since labels and
+        units would then change within a series.
+
         Args:
             path: The CSV file to create or update.
             cubes: Cube ids to refresh; required on the first run, otherwise
@@ -886,8 +891,9 @@ class SNBClient(BaseClient):
 
         Raises:
             ValueError: If ``lookback_days`` is negative, no cube is given and
-                the file holds none, or the stored values of a cube lack its
-                scale (delete the file and fetch it again).
+                the file holds none, the stored values of a cube lack its scale
+                (delete the file and fetch it again), or its stored labels are
+                in another language than the client's.
         """
         if lookback_days < 0:
             msg = f"lookback_days must be zero or more, got {lookback_days!r}"
@@ -936,8 +942,9 @@ class SNBClient(BaseClient):
         result = update_frame(
             csv_path,
             fresh,
+            # The description is left out of the order: a label the SNB
+            # renames must not part a series' recent rows from the older ones.
             ["cube_id", "series_key", "date"],
-            [*TIDY_DIMS, "date"],
             value_cols=["value", "unit", "description"],
             number_cols=["value"],
         )
@@ -979,12 +986,24 @@ class SNBClient(BaseClient):
         Returns:
             The fetched rows (``None`` when the cube is skipped) and the
             cube's new entry.
+
+        Raises:
+            ValueError: If the cube was stored in another language.
         """
         # Rows without an entry of this format (a bare stamp, or a file made by
-        # to_csv) may lack the scale: they are compared before they are merged.
+        # to_csv) may lack the scale or be in another language: they are
+        # compared before they are merged.
         checked = isinstance(entry, dict)
+        if checked and not stored.empty and entry.get("lang") != self.lang:
+            msg = (
+                f"The file holds cube {cube_id} with labels in "
+                f"{entry.get('lang')!r}, but this client asks in {self.lang!r}. "
+                f"Use lang={entry.get('lang')!r} (--lang on the command line), or "
+                "delete the file and fetch it again."
+            )
+            raise ValueError(msg)
         published = self.last_update(cube_id).raw.get("publicSinceDate")
-        current = {"published": published}
+        current = {"published": published, "lang": self.lang}
         if not force and not stored.empty and entry == current:
             _log.info("Cube %s unchanged since %s; skipped", cube_id, published)
             return None, entry
@@ -1020,8 +1039,9 @@ class SNBClient(BaseClient):
             stored: The rows the CSV holds for this cube.
             dim_sel: The selection for a cube not yet stored.
             lookback_days: Days re-checked before the last stored date.
-            checked: Whether the stored values are known to have their scale
-                applied; if not, they are compared with the fetched ones.
+            checked: Whether the stored rows are known to have their scale
+                applied and to be in the client's language; if not, they are
+                compared with the fetched ones.
 
         Returns:
             The fetched rows in the tidy shape.
@@ -1045,6 +1065,7 @@ class SNBClient(BaseClient):
         kept = fresh[fresh["series_key"].isin(keys)].reset_index(drop=True)
         if not checked:
             _refuse_unscaled(cube_id, stored, kept, payload)
+            _refuse_other_labels(cube_id, self.lang, stored, kept)
         _log.debug(
             "Cube %s: %d rows since %s for %d stored series",
             cube_id,
@@ -1363,6 +1384,50 @@ def _refuse_unscaled(
         "small for the unit shown (by 1,000 where the portal counts in "
         "thousands). Updating the file would mix both magnitudes. Delete the "
         "file and fetch it again."
+    )
+    raise ValueError(msg)
+
+
+def _refuse_other_labels(
+    cube_id: str, lang: str, stored: pd.DataFrame, fresh: pd.DataFrame
+) -> None:
+    """
+    This function refuses to merge rows into a file whose labels are in another language.
+
+    Used for rows whose language was not recorded. A label the SNB has renamed
+    since looks the same, so the error names both reasons.
+
+    Args:
+        cube_id: The cube id, for the error.
+        lang: The client's language, for the error.
+        stored: The rows the CSV holds for this cube.
+        fresh: The fetched rows of the stored series.
+
+    Raises:
+        ValueError: If a stored series has another description or unit.
+    """
+    columns = ["series_key", "description", "unit"]
+    old, new = (
+        {
+            (str(key), f"{description} ({unit})")
+            for key, description, unit in frame[columns]
+            .fillna("")
+            .drop_duplicates()
+            .itertuples(index=False)
+        }
+        for frame in (stored, fresh)
+    )
+    now = dict(new)
+    differing = sorted((key, text) for key, text in old - new if key in now)
+    if not differing:
+        return
+    key, text = differing[0]
+    msg = (
+        f"The stored labels of cube {cube_id} differ from those the portal sends "
+        f"in {lang!r}: series {key} is stored as {text!r} and now is {now[key]!r}. "
+        "The file was made in another language, or the SNB renamed the label. Use "
+        "the language of the file (lang, or --lang on the command line), or "
+        "delete the file and fetch it again."
     )
     raise ValueError(msg)
 

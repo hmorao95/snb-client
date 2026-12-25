@@ -31,4 +31,8 @@ series key
 publication stamp
   A cube's `publicSinceDate` from `/lastUpdate`; it changes when the SNB
   republishes the cube. See {py:meth}`~snb.SNBClient.last_update`.
+
+scale
+  The power of ten a warehouse series' values are sent in: `3` for thousands,
+  `6` for millions. The client applies it, so values are in the unit shown.
 ```

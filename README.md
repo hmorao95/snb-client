@@ -171,8 +171,8 @@ time, and they may change without notice.
 
 `update_csv()` keeps a tidy CSV current. It first asks each cube's publication
 stamp (`last_update`, one small request) and skips the cubes whose stamp has
-not changed since the last run; the stamps are kept in a small JSON file next
-to the CSV (`<name>.csv.snb.json`). For a republished cube it fetches the
+not changed since the last run; the stamps and the language are kept in a
+small JSON file next to the CSV (`<name>.csv.snb.json`). For a republished cube it fetches the
 series the file holds from `lookback_days` (730, two years, by default) before
 their last stored date, appends new periods and overwrites values the SNB has
 revised. Older history is kept as stored; cubes not yet in the file are added
@@ -181,11 +181,15 @@ in full; if nothing changed, the CSV is not touched. The update is wrapkit's
 file with other columns than the tidy shape raises
 `wrapkit.incremental.SchemaChangeError` instead of losing them.
 
+A cube's rows stay in the language they were first fetched in. If you update
+the file with another `lang`, `update_csv()` raises a `ValueError` that names
+both languages, since labels and units would otherwise change within a series.
+
 Version 0.3.0 and earlier did not apply the scale of the warehouse cubes, so
 their files hold values 1,000 or 1,000,000 times too small. `update_csv()`
 refuses to continue such a file with a `ValueError`: delete it and fetch it
-again. To tell, it downloads each cube of an older file once, even if the SNB
-has not republished it.
+again. To tell, and to learn the file's language, it downloads each cube of an
+older file once, even if the SNB has not republished it.
 
 ```python
 client = SNBClient()
