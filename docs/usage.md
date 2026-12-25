@@ -83,8 +83,8 @@ The data warehouse cubes send their values as thousands or millions of the
 unit they name, with a `scale` (`"3"` or `"6"`) that says so. `get_data()`
 applies it: values are multiplied by ten to the power of the scale, so the
 unit `CHF` means francs. The table cubes send no scale and name the magnitude
-in the unit (`"In CHF millions"`); their values are as the portal sends them.
-`get_data_raw()` returns the numbers and the `scale` unaltered.
+in the unit or the label (`"In CHF millions"`); their values are as the portal
+sends them. `get_data_raw()` returns the numbers and the `scale` unaltered.
 
 ## Finding cubes
 
@@ -108,10 +108,10 @@ time, and they may change without notice.
 `update_csv()` keeps a tidy CSV current. It first asks each cube's publication
 stamp (`last_update`, one small request) and skips the cubes whose stamp has
 not changed since the last run; the stamps and the language are kept in a
-small JSON file next to the CSV (`<name>.csv.snb.json`). For a republished cube it fetches the
-series the file holds from `lookback_days` (730, two years, by default) before
-their last stored date, appends new periods and overwrites values the SNB has
-revised. Older history is kept as stored; cubes not yet in the file are added
+small JSON file next to the CSV (`<name>.csv.snb.json`). For a republished
+cube it fetches the series the file holds from `lookback_days` (730, two
+years, by default) before their last stored date, appends new periods and
+overwrites values the SNB has revised. Older history is kept as stored; cubes not yet in the file are added
 in full; if nothing changed, the CSV is not touched. The update is wrapkit's
 `update_frame`, so the same data gives the same bytes on every run. A stored
 file with other columns than the tidy shape raises

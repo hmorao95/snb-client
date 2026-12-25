@@ -1304,7 +1304,7 @@ def _scale(meta: dict[str, Any]) -> int:
 
     Warehouse cubes send ``"3"`` (thousands) or ``"6"`` (millions) next to a
     unit such as ``"CHF"``. Table cubes send an empty text and name the
-    magnitude in the unit (``"In CHF millions"``).
+    magnitude in the unit or the label (``"In CHF millions"``).
 
     Args:
         meta: The series' ``metadata``.

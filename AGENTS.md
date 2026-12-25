@@ -219,8 +219,8 @@ cross-checked with the CRAN packages `SNBdata` and `bbk`.
 - `metadata.key` is `EPB@SNB.{cube}{codes}` for tables and
   `BSTA@SNB....{codes}` for warehouse cubes; the codes in braces are in
   dimension order. `unit` may be missing (`gdpap`). `scale` is `""` (table
-  cubes, whose unit text names the magnitude) or a digit string: the power of
-  ten the values are given in. Warehouse banking cubes send `"3"` with unit
+  cubes, whose unit or label names the magnitude) or a digit string: the power
+  of ten the values are given in. Warehouse banking cubes send `"3"` with unit
   `CHF`, `BIZ@SNB.DDUM.FXD.FET.SPT` `"6"` with unit `USD`. Checked 2026-12-25:
   the total of all banks in `BSTA@SNB.JAHR_U.BIL.AKT.TOT` has the digits of
   the published CHF 3,191.3 billion for 2025, divided by 1,000. `_to_tidy`
