@@ -23,9 +23,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Wrong since 0.1.0.
 - `end` without `start` returned nothing, or only the most recent periods,
   instead of the history up to that date. Wrong since 0.1.0.
+- Values of data warehouse cubes were too small for the unit they were
+  labelled with: by a factor of 1,000 for the banking statistics (thousands of
+  francs labelled `CHF`), and by 1,000,000 for the foreign exchange turnover
+  cube `BIZ@SNB.DDUM.FXD.FET.SPT` (millions of dollars labelled `USD`). The
+  portal sends the magnitude in a separate field, `scale`, which the client
+  ignored and the documentation wrongly called a display hint. Values are now
+  multiplied by ten to the power of the scale and agree with the `unit`
+  column. Table cubes (`devkum`, `rendoblim`) name the magnitude in the unit
+  and do not change; neither does `get_data_raw`. Wrong since 0.1.0.
 
 ### Changed
 
+- **The numbers of warehouse cubes change** (see above). `update_csv` refuses,
+  with a `ValueError`, to update a CSV whose stored values lack the scale, so
+  a file never mixes both magnitudes.
+- After the upgrade, the first `update_csv` of an existing file downloads each
+  cube once even if the SNB has not republished it, to check the stored
+  values. Entries in the `.snb.json` file are now objects
+  (`{"published": ...}`); files of earlier versions are read as before.
 - A call with `start`, `end` or `dim_sel` costs one more small request, for the
   cube's dimensions (cached like any other answer when you use a cache).
 - A `dim_sel` that names a dimension the cube does not have raises a
@@ -40,6 +56,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `update_csv` included: `update_csv` refreshes only the series a file already
   holds, so delete the file and create it again. A CSV that `update_csv`
   created without `dim_sel` holds every series.
+- Every stored file with values of a warehouse cube (an id with `@`), however
+  it was made: delete it and fetch it again. Multiplying the `value` column by
+  1,000 (or by 1,000,000 for the turnover cube) gives the same numbers.
+  `update_csv` alone cannot repair a file, since it rewrites only the last two
+  years.
 
 ## [0.3.0] - 2026-12-24
 

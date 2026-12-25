@@ -71,7 +71,7 @@ What the options mean:
 | `cube_id` | The cube id (string; warehouse ids with `@`) |
 | `series_key` | One item id per dimension, joined by `.` (`"M0.EUR1"`) |
 | `description` | The item labels, joined by ` \| ` (`"Monthly average \| Europe - EUR 1"`), in the client's language |
-| `value` | `float64`; `NaN` where the portal has no value |
+| `value` | `float64`, in the unit of the `unit` column; `NaN` where the portal has no value |
 | `unit` | The series' unit (`"In percent"`, `"Rates at 11 am. in CHF"`), `<NA>` when the portal gives none |
 
 Rows are sorted by `cube_id`, `series_key`, `description`, then `date`.
@@ -79,9 +79,12 @@ Rows are sorted by `cube_id`, `series_key`, `description`, then `date`.
 with `labels=True`). `as_polars=True` returns a `polars.DataFrame` (install the
 `polars` extra: `pip install "snb-client[polars]"`).
 
-Values are as the portal sends them. Some warehouse cubes carry a `scale`
-(such as `"3"`) next to values already in full units: it is a display hint
-and is left in the raw answer (`get_data_raw`), not applied.
+The data warehouse cubes send their values as thousands or millions of the
+unit they name, with a `scale` (`"3"` or `"6"`) that says so. `get_data()`
+applies it: values are multiplied by ten to the power of the scale, so the
+unit `CHF` means francs. The table cubes send no scale and name the magnitude
+in the unit (`"In CHF millions"`); their values are as the portal sends them.
+`get_data_raw()` returns the numbers and the `scale` unaltered.
 
 ## Finding cubes
 
@@ -113,6 +116,12 @@ in full; if nothing changed, the CSV is not touched. The update is wrapkit's
 `update_frame`, so the same data gives the same bytes on every run. A stored
 file with other columns than the tidy shape raises
 `wrapkit.incremental.SchemaChangeError` instead of losing them.
+
+Version 0.3.0 and earlier did not apply the scale of the warehouse cubes, so
+their files hold values 1,000 or 1,000,000 times too small. `update_csv()`
+refuses to continue such a file with a `ValueError`: delete it and fetch it
+again. To tell, it downloads each cube of an older file once, even if the SNB
+has not republished it.
 
 ```python
 client = SNBClient()
