@@ -21,7 +21,8 @@ item
 
 dimSel
   The portal's item filter, `D0(M0),D1(EUR1,USD1)`. Pass it, or a mapping, as
-  `dim_sel`. See {py:func}`~snb.dim_sel_text`.
+  `dim_sel`; the client adds every item of the dimensions you leave out. See
+  {py:func}`~snb.dim_sel_text`.
 
 series key
   The tidy `series_key`: one item id per dimension, joined by `.`

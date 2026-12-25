@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `get_data`, `get_data_raw`, `to_csv`, `to_excel`, `to_parquet` and the
+  matching commands lost whole series when `start` or `end` was given without
+  `dim_sel`, or when `dim_sel` left a dimension out, although the
+  documentation promised all of its items. Once a request carries any filter,
+  the portal returns only its default items for each dimension the request does
+  not name. With a start date the exchange-rate cube `devkum` came back with 28
+  of its 54 series (no end-of-month rates), and the banks' balance sheet
+  `BSTA@SNB.JAHR_U.BIL.AKT.TOT` with 48 of 54 (no US dollar, no other
+  currencies). No warning was logged. The first run of `update_csv` with such a
+  `dim_sel` was affected too. The client now names every item of the dimensions
+  you leave out. Cubes whose default is every item (`rendoblim`) were complete.
+  Wrong since 0.1.0.
+- `end` without `start` returned nothing, or only the most recent periods,
+  instead of the history up to that date. Wrong since 0.1.0.
+
+### Changed
+
+- A call with `start`, `end` or `dim_sel` costs one more small request, for the
+  cube's dimensions (cached like any other answer when you use a cache).
+- A `dim_sel` that names a dimension the cube does not have raises a
+  `ValueError` that lists the cube's dimensions.
+
+### Files to fetch again
+
+- Files written by `to_csv`, `to_excel` or `to_parquet` (or their commands)
+  with `start` or `end` and without a `dim_sel` that names every dimension:
+  export them again.
+- Files written with a `dim_sel` that leaves out a dimension, CSV files of
+  `update_csv` included: `update_csv` refreshes only the series a file already
+  holds, so delete the file and create it again. A CSV that `update_csv`
+  created without `dim_sel` holds every series.
+
 ## [0.3.0] - 2026-12-24
 
 ### Fixed

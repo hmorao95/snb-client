@@ -106,14 +106,21 @@ What the options mean:
 - `start` and `end` go to the portal as `fromDate` and `toDate`. Any precision
   works: `"2020"`, `"2020-Q2"`, `"2020-06"`, `"2020-06-15"`. The portal keeps
   every period that the bounds touch (`start="2026-09-15"` keeps September
-  2026 of a monthly cube), and an `end` period covers all of it.
+  2026 of a monthly cube), and an `end` period covers all of it. With `end`
+  and no `start` the history begins with the first period.
 - `dim_sel` keeps only some items: per dimension id, one item id or a list.
   Dimensions you leave out keep all their items. The ids come from
   `dimensions()`. An unknown item gives an empty result (the portal does not
-  report an error), and the client logs a warning. The portal answers a
-  selection without `fromDate` with only its last 13 periods, so when you give
-  `dim_sel` without `start` the client asks from the year 1000, which returns
-  the whole history.
+  report an error), and the client logs a warning; an unknown dimension raises
+  a `ValueError`.
+- A request with any of `start`, `end` and `dim_sel` always carries a first
+  period and the items of every dimension. Left to itself, the portal answers
+  a filtered request with only its default items for each dimension that the
+  request does not name (for `devkum` the monthly averages, not the
+  end-of-month rates), and without `fromDate` with only its last 13 periods.
+  So the client first asks for the cube's dimensions (one more small request),
+  and without `start` it asks from the year 1000, which returns the whole
+  history.
 - `lang` selects the language of labels and metadata: `"en"` (default),
   `"de"` or `"fr"`. The portal answers any other language code in German, so
   the client refuses it.

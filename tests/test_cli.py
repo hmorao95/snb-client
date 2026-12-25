@@ -21,6 +21,7 @@ from snb.cli import (
 from tests.conftest import FX, add_route  # For the FX cube id and mocked routes
 
 FX_DATA = f"api/cube/{FX}/data/json/en"
+FX_DIMS = f"api/cube/{FX}/dimensions/en"
 
 
 def test_names_are_flattened():
@@ -46,6 +47,7 @@ def test_lookback_days_must_be_whole(bad):
 @responses.activate
 def test_data(capsys):
     """This function checks that ``snb data`` prints CSV and returns it, with filters passed on."""
+    add_route(FX_DIMS, "dims_devkum")
     add_route(
         FX_DATA,
         "data_devkum",
@@ -131,6 +133,7 @@ def test_file_commands(tmp_path):
 def test_update_csv(tmp_path):
     """This function checks that ``update-csv`` creates the file, then skips an unchanged cube."""
     add_route(f"api/cube/{FX}/lastUpdate", "lastupdate_devkum")
+    add_route(FX_DIMS, "dims_devkum")
     add_route(FX_DATA, "data_devkum")
     path = tmp_path / "fx.csv"
     first = main(["update-csv", str(path), FX, "--dim-sel", "D0(M0),D1(EUR1,USD1)"])

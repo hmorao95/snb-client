@@ -32,6 +32,7 @@ def _stamp(value: str) -> dict[str, str]:
 def _first_run(client, path):
     """This function creates the CSV with the two EUR/USD series."""
     add_route(FX_LAST, "lastupdate_devkum")
+    add_route(FX_DIMS, "dims_devkum")
     add_route(
         FX_DATA,
         "data_devkum",
@@ -51,6 +52,19 @@ def test_first_run_writes_file_and_state(client, tmp_path):
     assert len(stored) == 8
     state = json.loads((tmp_path / f"fx.csv{STATE_SUFFIX}").read_text("utf-8"))
     assert state == {FX: "20261201_1430"}
+
+
+@responses.activate
+def test_first_run_names_every_dimension(client, tmp_path):
+    """This function checks that a dim_sel that leaves a dimension out stores all of that dimension's items."""
+    add_route(FX_LAST, "lastupdate_devkum")
+    add_route(FX_DIMS, "dims_devkum")
+    add_route(
+        FX_DATA,
+        "data_devkum",
+        params={"fromDate": "1000", "dimSel": "D0(M0,M1),D1(USD1)"},
+    )
+    assert len(client.update_csv(tmp_path / "x.csv", FX, dim_sel={"D1": "USD1"})) == 8
 
 
 @responses.activate
@@ -200,13 +214,19 @@ def test_force_and_new_cube(client, tmp_path):
 
 @responses.activate
 def test_unsplittable_keys_fetch_whole_cube(client, tmp_path):
-    """This function checks that keys that do not match the dimensions fetch the cube without dimSel."""
+    """This function checks that keys that do not match the dimensions fetch every item of the cube."""
     path = tmp_path / "fx.csv"
     _first_run(client, path)
     responses.reset()
     add_route(FX_LAST, _stamp("20261211_1430"))
-    add_route(FX_DIMS, {"cubeId": FX, "dimensions": [{"id": "D0", "name": "x"}]})
-    add_route(FX_DATA, "data_devkum", params={"fromDate": "2024-11-01"})
+    items = [{"id": "M0", "name": "a"}, {"id": "M1", "name": "b"}]
+    dims = [{"id": "D0", "name": "x", "dimensionItems": items}]
+    add_route(FX_DIMS, {"cubeId": FX, "dimensions": dims})
+    add_route(
+        FX_DATA,
+        "data_devkum",
+        params={"fromDate": "2024-11-01", "dimSel": "D0(M0,M1)"},
+    )
     assert client.update_csv(path).empty
 
 

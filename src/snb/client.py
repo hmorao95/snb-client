@@ -90,8 +90,9 @@ RETRY_POLICY = RetryPolicy()
 #: The dimension columns of the tidy shape, between ``date`` and ``value``.
 TIDY_DIMS = ("cube_id", "series_key", "description")
 
-#: The ``fromDate`` sent when ``dim_sel`` is given without ``start``: without
-#: one, the portal answers a selection with only its last 13 periods.
+#: The ``fromDate`` sent when ``dim_sel`` or ``end`` is given without ``start``:
+#: without one, the portal answers a filtered request with only its last 13
+#: periods.
 FULL_HISTORY_FROM = "1000"
 
 #: Suffix of the file :meth:`SNBClient.update_csv` keeps next to a CSV, holding
@@ -117,6 +118,9 @@ _KEY_CODES = re.compile(r"\{([^}]*)\}\s*$")
 
 # A dimension selection the portal accepts: D0(M0),D1(EUR1,USD1).
 _DIM_SEL = re.compile(r"^\s*[^(),\s]+\([^()]+\)(\s*,\s*[^(),\s]+\([^()]+\))*\s*$")
+
+# One dimension of such a selection: its id and its items.
+_DIM_PART = re.compile(r"([^(),]+)\(([^()]+)\)")
 
 # Separator of the codes in ``series_key`` (one code per dimension).
 _KEY_SEP = "."
@@ -556,7 +560,8 @@ class SNBClient(BaseClient):
             ``{"timeseries": [...]}`` as the portal sends it.
 
         Raises:
-            ValueError: If the answer has no ``timeseries`` list.
+            ValueError: If the answer has no ``timeseries`` list, or
+                ``dim_sel`` names a dimension the cube does not have.
         """  # ruff: ignore[extraneous-docstring-exception] - raised by _data_raw
         return self._data_raw(cube, start=start, end=end, dim_sel=dim_sel, cache=True)
 
@@ -568,9 +573,16 @@ class SNBClient(BaseClient):
         end: str | None,
         dim_sel: str | Mapping[str, str | Iterable[str]] | None,
         cache: bool,
+        dims: list[Dimension] | None = None,
     ) -> dict[str, Any]:
         """
         This method does the work of :meth:`get_data_raw`, with or without the cache.
+
+        Without a query the portal returns every series and the whole history.
+        As soon as one query parameter is sent, it gives each dimension that
+        ``dimSel`` does not name only its default items, and without
+        ``fromDate`` only its last periods. So a request with any filter
+        carries a ``fromDate`` and names every dimension.
 
         Args:
             cube: A table or warehouse cube id.
@@ -578,6 +590,8 @@ class SNBClient(BaseClient):
             end: The last period.
             dim_sel: The items to keep.
             cache: Whether the answer may come from, and go to, the disk cache.
+            dims: The cube's dimensions, when the caller has them; otherwise
+                a request with a filter fetches them first.
 
         Returns:
             ``{"timeseries": [...]}`` as the portal sends it.
@@ -587,16 +601,18 @@ class SNBClient(BaseClient):
         """
         cube_id, root = _cube_root(cube)
         params: list[tuple[str, str]] = []
-        if start is not None:
-            params.append(("fromDate", _date_param(start, "start")))
-        elif dim_sel is not None:
-            # With dimSel but no fromDate the portal returns only the last 13
-            # periods; an early fromDate brings back the whole history.
-            params.append(("fromDate", FULL_HISTORY_FROM))
-        if end is not None:
-            params.append(("toDate", _date_param(end, "end")))
-        if dim_sel is not None:
-            params.append(("dimSel", dim_sel_text(dim_sel)))
+        if start is not None or end is not None or dim_sel is not None:
+            # The arguments are checked before the dimensions are asked for.
+            since = FULL_HISTORY_FROM if start is None else _date_param(start, "start")
+            params.append(("fromDate", since))
+            if end is not None:
+                params.append(("toDate", _date_param(end, "end")))
+            given = None if dim_sel is None else dim_sel_text(dim_sel)
+            if dims is None:
+                dims = self._dimensions(cube, cache=cache)
+            selection = _whole_selection(cube_id, given, dims)
+            if selection is not None:
+                params.append(("dimSel", selection))
         data = _as_dict(
             self._get(
                 f"{root}/data/json/{self.lang}", params, cache=cache, cube_id=cube_id
@@ -647,7 +663,9 @@ class SNBClient(BaseClient):
         """
         This method fetches a cube's data as a tidy (or wide) DataFrame.
 
-        One request. The portal filters periods and items itself.
+        The portal filters periods and items itself. A call with ``start``,
+        ``end`` or ``dim_sel`` costs two requests (the cube's dimensions, then
+        the data), any other call one.
 
         Args:
             cube: A table cube id (``"devkum"``) or a warehouse cube id
@@ -657,14 +675,17 @@ class SNBClient(BaseClient):
                 ``"2020-06"`` or ``"2020-06-15"``. The portal keeps the period
                 that contains it (``"2026-09-15"`` keeps September 2026 of a
                 monthly cube).
-            end: Last period, likewise; a period covers all of it.
+            end: Last period, likewise; a period covers all of it. Without
+                ``start``, the history begins with the first period.
             dim_sel: The items to keep, per dimension: a mapping
                 (``{"D0": "M0", "D1": ["EUR1", "USD1"]}``) or the portal's own
                 text (``"D0(M0),D1(EUR1,USD1)"``). Dimensions left out keep all
-                their items. Ids come from :meth:`dimensions`. An unknown item
-                gives an empty result, not an error. Without ``start``, the
-                client sends ``fromDate=1000`` with a selection, since the
-                portal would otherwise return only its last 13 periods.
+                their items: the client names each one, since the portal would
+                otherwise return only its default items. Ids come from
+                :meth:`dimensions`. An unknown item gives an empty result, an
+                unknown dimension an error. Without ``start``, the client
+                sends ``fromDate=1000``, since the portal would otherwise
+                return only its last 13 periods.
             wide: When ``True``, pivot to ``date`` plus one column per series.
             labels: With ``wide=True``, name the columns by the series'
                 descriptions instead of their keys.
@@ -681,7 +702,8 @@ class SNBClient(BaseClient):
             ``wide=True``, one column per series.
 
         Raises:
-            ValueError: If ``dim_sel`` is malformed or a date is not a period.
+            ValueError: If ``dim_sel`` is malformed or names a dimension the
+                cube does not have, or a date is not a period.
         """  # ruff: ignore[extraneous-docstring-exception] - raised by the helpers
         frame = self._tidy_data(cube, start=start, end=end, dim_sel=dim_sel, cache=True)
         if wide:
@@ -696,6 +718,7 @@ class SNBClient(BaseClient):
         end: str | None = None,
         dim_sel: str | Mapping[str, str | Iterable[str]] | None = None,
         cache: bool,
+        dims: list[Dimension] | None = None,
     ) -> pd.DataFrame:
         """
         This method fetches a cube's data in the tidy shape, with or without the cache.
@@ -706,13 +729,14 @@ class SNBClient(BaseClient):
             end: Last period (see :meth:`get_data`).
             dim_sel: Items to keep (see :meth:`get_data`).
             cache: Whether the answer may come from, and go to, the disk cache.
+            dims: The cube's dimensions, when the caller has them.
 
         Returns:
             The tidy long shape (see :meth:`get_data`).
         """
         cube_id, _ = _cube_root(cube)
         payload = self._data_raw(
-            cube, start=start, end=end, dim_sel=dim_sel, cache=cache
+            cube, start=start, end=end, dim_sel=dim_sel, cache=cache, dims=dims
         )
         frame = _to_tidy(cube_id, payload)
         if frame.empty:
@@ -970,7 +994,7 @@ class SNBClient(BaseClient):
         dims = self._dimensions(cube_id, cache=False)
         selection = _selection_for(keys, [d.id for d in dims])
         fresh = self._tidy_data(
-            cube_id, start=since.isoformat(), dim_sel=selection, cache=False
+            cube_id, start=since.isoformat(), dim_sel=selection, cache=False, dims=dims
         )
         kept = fresh[fresh["series_key"].isin(keys)].reset_index(drop=True)
         _log.debug(
@@ -1025,6 +1049,43 @@ def dim_sel_text(dim_sel: str | Mapping[str, str | Iterable[str]]) -> str:
     return ",".join(parts)
 
 
+def _whole_selection(
+    cube_id: str, given: str | None, dims: list[Dimension]
+) -> str | None:
+    """
+    This function names every dimension of a cube in one ``dimSel``.
+
+    Args:
+        cube_id: The cube id, for the error.
+        given: The caller's selection as :func:`dim_sel_text` renders it, or
+            ``None``.
+        dims: The cube's dimensions.
+
+    Returns:
+        The caller's items for the dimensions it names and every item for the
+        others; ``given`` itself when the portal lists no dimensions.
+
+    Raises:
+        ValueError: If ``given`` names a dimension the cube does not have.
+    """
+    if not dims:
+        return given
+    chosen: dict[str, list[str]] = {}
+    for dim, items in _DIM_PART.findall(given or ""):
+        chosen.setdefault(dim, []).extend(items.split(","))
+    ids = [d.id for d in dims]
+    unknown = [dim for dim in chosen if dim not in ids]
+    if unknown:
+        msg = (
+            f"Cube {cube_id} has no dimension {', '.join(map(repr, unknown))}; "
+            f"its dimensions are {', '.join(ids)}."
+        )
+        raise ValueError(msg)
+    codes = {d.id: chosen.get(d.id) or [i.id for i in d.items] for d in dims}
+    parts = [f"{dim}({','.join(items)})" for dim, items in codes.items() if items]
+    return ",".join(parts) or None
+
+
 def _selection_for(keys: list[str], dim_ids: list[str]) -> str | None:
     """
     This function rebuilds a ``dimSel`` that covers the given series keys.
@@ -1035,8 +1096,8 @@ def _selection_for(keys: list[str], dim_ids: list[str]) -> str | None:
 
     Returns:
         The selection (per dimension, every code the keys use there), or
-        ``None`` when a key does not split into one code per dimension (the
-        whole cube is then fetched and filtered).
+        ``None`` when a key does not split into one code per dimension (every
+        item of the cube is then fetched and the answer filtered).
     """
     split = [k.split(_KEY_SEP) for k in keys]
     if not dim_ids or any(len(codes) != len(dim_ids) for codes in split):
