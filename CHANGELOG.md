@@ -62,8 +62,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `dim_sel` asks for items the file lacks; they used to be ignored silently.
 - A call with `start`, `end` or `dim_sel` costs one more small request, for the
   cube's dimensions (cached like any other answer when you use a cache).
+- Such a call now names every item, so its address is long for a cube with many
+  items, and the portal's firewall refuses very long addresses (one of 4,200
+  characters was refused, one of 324 was not). The call then raises
+  `SNBBlockedError`, whose message says what to do: name fewer items, or fetch
+  the whole cube without a filter.
 - A `dim_sel` that names a dimension the cube does not have raises a
   `ValueError` that lists the cube's dimensions.
+- A `scale` that is not a whole number raises a `ValueError` rather than
+  giving a wrong value.
 
 ### Files to fetch again
 

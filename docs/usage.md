@@ -56,7 +56,11 @@ What the options mean:
   end-of-month rates), and without `fromDate` with only its last 13 periods.
   So the client first asks for the cube's dimensions (one more small request),
   and without `start` it asks from the year 1000, which returns the whole
-  history.
+  history. The portal's firewall refuses very long addresses (one of 4,200
+  characters was refused, one of 324 was not; the limit is not published). If a
+  cube with many items raises `snb.SNBBlockedError` for that reason, name fewer
+  items in `dim_sel`, or fetch the whole cube without any of the three and
+  filter the frame.
 - `lang` selects the language of labels and metadata: `"en"` (default),
   `"de"` or `"fr"`. The portal answers any other language code in German, so
   the client refuses it.

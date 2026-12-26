@@ -46,3 +46,4 @@ def test_blocked_error_keeps_url_and_status():
     error = SNBBlockedError("https://example.test/x", 400)
     assert (error.url, error.status_code) == ("https://example.test/x", 400)
     assert "does not try to get past it" in str(error)
+    assert "refuses very long addresses" in str(error)

@@ -204,7 +204,12 @@ cross-checked with the CRAN packages `SNBdata` and `bbk`.
   `dimSel=D1(EUR1,USD1)` on `devkum` returned the monthly averages only. For
   some cubes the default is every item (`rendoblim`), so do not check the rule
   on those. Naming every item of every dimension returns all the series, which
-  `_whole_selection` does from the cube's `dimensions`.
+  `_whole_selection` does from the cube's `dimensions` (checked on both cubes:
+  54 series, with the values of the unfiltered answer).
+- **The firewall refuses very long addresses**: `devkum` with every item named
+  (324 characters) was answered, the same request with the items repeated up to
+  4,200 characters got the firewall page with HTTP 400 (checked 2026-12-26). The
+  limit in between is not known, and the client has no fallback.
 - **With a query parameter but no `fromDate`, only the last 13 periods come
   back** (seen with `dimSel`: rendoblim 2024-07 to 2025-07 instead of 1988
   onwards; `devkum` with `toDate=2020` alone returned series without values);
