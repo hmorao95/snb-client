@@ -56,6 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refused. Entries in the `.snb.json` file are now objects
   (`{"published": ..., "lang": ...}`); files of earlier versions are read as
   before.
+- That first `update_csv` also logs a warning that names the items of the cube
+  the file holds no series for, since a `dim_sel` that left out a dimension lost
+  some (see above). An update that downloads a cube logs the same warning when
+  `dim_sel` asks for items the file lacks; they used to be ignored silently.
 - A call with `start`, `end` or `dim_sel` costs one more small request, for the
   cube's dimensions (cached like any other answer when you use a cache).
 - A `dim_sel` that names a dimension the cube does not have raises a

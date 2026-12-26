@@ -330,6 +330,34 @@ def test_old_file_without_scaled_series_is_updated(client, tmp_path):
 
 
 @responses.activate
+def test_items_the_file_lacks_are_named(client, tmp_path, caplog):
+    """This function checks that an update says which items of the cube, or of dim_sel, a stored file lacks."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)  # holds M0.EUR1 and M0.USD1
+    _as_stored_before(path)
+    responses.reset()
+    add_route(FX_LAST, "lastupdate_devkum")
+    add_route(FX_DIMS, "dims_devkum")
+    add_route(FX_DATA, "data_devkum")
+
+    def warnings(**options):
+        caplog.clear()
+        assert client.update_csv(path, FX, **options).empty
+        return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+    # A file of an earlier version, whose dim_sel may have lost items.
+    (message,) = warnings()
+    assert "1 of 2 items of D0 (M1) and 1 of 3 items of D1 (GBP1)" in message
+    assert "delete the file" in message
+    # Checked once: no warning about items left out on purpose on every run.
+    assert warnings(force=True) == []
+    assert warnings(force=True, dim_sel="D0(M0),D1(EUR1,USD1)") == []
+    # An item that is asked for but not in the file is never left silent.
+    (message,) = warnings(force=True, dim_sel={"D0": "M0", "D1": iter(["GBP1"])})
+    assert "for 1 of 1 items of D1 (GBP1)." in message
+
+
+@responses.activate
 def test_old_file_stays_unchecked_while_a_series_is_missing(client, tmp_path):
     """This function checks that a cube counts as checked only once the portal sent all its stored series."""
     path = tmp_path / "banks.csv"

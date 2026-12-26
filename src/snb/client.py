@@ -875,6 +875,11 @@ class SNBClient(BaseClient):
         is refused when the client's ``lang`` is another one, since labels and
         units would then change within a series.
 
+        An update adds periods, not series. Items of the cube that the file
+        holds no series for are named in a warning when that check of an older
+        file runs (a ``dim_sel`` that left out a dimension used to lose some),
+        and when a cube is downloaded and ``dim_sel`` asks for them.
+
         Args:
             path: The CSV file to create or update.
             cubes: Cube ids to refresh; required on the first run, otherwise
@@ -898,6 +903,8 @@ class SNBClient(BaseClient):
         if lookback_days < 0:
             msg = f"lookback_days must be zero or more, got {lookback_days!r}"
             raise ValueError(msg)
+        # Rendered once: several cubes may need it, and items may be a generator.
+        selection = None if dim_sel is None else dim_sel_text(dim_sel)
         csv_path = Path(path)
         existed = csv_path.exists()
         existing_df = _load_existing(csv_path if existed else None)
@@ -922,7 +929,7 @@ class SNBClient(BaseClient):
                 cube_id,
                 existing_df[existing_df["cube_id"] == cube_id],
                 state.get(cube_id),
-                dim_sel,
+                selection,
                 lookback_days,
                 force=force,
             )
@@ -967,7 +974,7 @@ class SNBClient(BaseClient):
         cube_id: str,
         stored: pd.DataFrame,
         entry: Any,
-        dim_sel: str | Mapping[str, str | Iterable[str]] | None,
+        dim_sel: str | None,
         lookback_days: int,
         *,
         force: bool,
@@ -979,7 +986,7 @@ class SNBClient(BaseClient):
             cube_id: The canonical cube id.
             stored: The rows the CSV holds for this cube.
             entry: The cube's entry in the state file, or ``None``.
-            dim_sel: The selection for a cube not yet stored.
+            dim_sel: The selection for a cube not yet stored, as text.
             lookback_days: Days re-checked before the last stored date.
             force: Download even when the publication stamp is unchanged.
 
@@ -1019,7 +1026,7 @@ class SNBClient(BaseClient):
         self,
         cube_id: str,
         stored: pd.DataFrame,
-        dim_sel: str | Mapping[str, str | Iterable[str]] | None,
+        dim_sel: str | None,
         lookback_days: int,
         *,
         checked: bool,
@@ -1037,7 +1044,7 @@ class SNBClient(BaseClient):
         Args:
             cube_id: The canonical cube id.
             stored: The rows the CSV holds for this cube.
-            dim_sel: The selection for a cube not yet stored.
+            dim_sel: The selection for a cube not yet stored, as text.
             lookback_days: Days re-checked before the last stored date.
             checked: Whether the stored rows are known to have their scale
                 applied and to be in the client's language; if not, they are
@@ -1066,6 +1073,8 @@ class SNBClient(BaseClient):
         if not checked:
             _refuse_unscaled(cube_id, stored, kept, payload)
             _refuse_other_labels(cube_id, self.lang, stored, kept)
+        if not checked or dim_sel is not None:
+            _warn_missing_items(cube_id, keys, dim_sel, dims)
         _log.debug(
             "Cube %s: %d rows since %s for %d stored series",
             cube_id,
@@ -1118,6 +1127,22 @@ def dim_sel_text(dim_sel: str | Mapping[str, str | Iterable[str]]) -> str:
     return ",".join(parts)
 
 
+def _chosen_items(given: str | None) -> dict[str, list[str]]:
+    """
+    This function reads the items per dimension out of a ``dimSel`` text.
+
+    Args:
+        given: A selection as :func:`dim_sel_text` renders it, or ``None``.
+
+    Returns:
+        Dimension id to its items; empty for ``None``.
+    """
+    chosen: dict[str, list[str]] = {}
+    for dim, items in _DIM_PART.findall(given or ""):
+        chosen.setdefault(dim, []).extend(items.split(","))
+    return chosen
+
+
 def _whole_selection(
     cube_id: str, given: str | None, dims: list[Dimension]
 ) -> str | None:
@@ -1139,9 +1164,7 @@ def _whole_selection(
     """
     if not dims:
         return given
-    chosen: dict[str, list[str]] = {}
-    for dim, items in _DIM_PART.findall(given or ""):
-        chosen.setdefault(dim, []).extend(items.split(","))
+    chosen = _chosen_items(given)
     ids = [d.id for d in dims]
     unknown = [dim for dim in chosen if dim not in ids]
     if unknown:
@@ -1153,6 +1176,44 @@ def _whole_selection(
     codes = {d.id: chosen.get(d.id) or [i.id for i in d.items] for d in dims}
     parts = [f"{dim}({','.join(items)})" for dim, items in codes.items() if items]
     return ",".join(parts) or None
+
+
+def _warn_missing_items(
+    cube_id: str, keys: list[str], given: str | None, dims: list[Dimension]
+) -> None:
+    """
+    This function warns when a stored cube lacks items that its file should hold.
+
+    The file cannot tell whether an item was left out on purpose, so the
+    warning says what is missing and leaves the choice to the user.
+
+    Args:
+        cube_id: The cube id, for the warning.
+        keys: The stored ``series_key`` values.
+        given: The caller's selection as :func:`dim_sel_text` renders it, or
+            ``None``; a dimension it does not name means all of its items.
+        dims: The cube's dimensions, in key order.
+    """
+    split = [k.split(_KEY_SEP) for k in keys]
+    if any(len(codes) != len(dims) for codes in split):
+        return
+    chosen = _chosen_items(given)
+    missing: list[str] = []
+    for i, dim in enumerate(dims):
+        asked = chosen.get(dim.id) or [item.id for item in dim.items]
+        held = {codes[i] for codes in split}
+        absent = [code for code in asked if code not in held]
+        if absent:
+            names = ", ".join(absent[:5]) + (", ..." if absent[5:] else "")
+            missing.append(f"{len(absent)} of {len(asked)} items of {dim.id} ({names})")
+    if missing:
+        _log.warning(
+            "The file holds no series of cube %s for %s. An update adds periods, "
+            "not series: if these were not left out on purpose, delete the file "
+            "and create it again",
+            cube_id,
+            " and ".join(missing),
+        )
 
 
 def _selection_for(keys: list[str], dim_ids: list[str]) -> str | None:

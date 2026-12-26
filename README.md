@@ -175,11 +175,16 @@ not changed since the last run; the stamps and the language are kept in a
 small JSON file next to the CSV (`<name>.csv.snb.json`). For a republished
 cube it fetches the series the file holds from `lookback_days` (730, two
 years, by default) before their last stored date, appends new periods and
-overwrites values the SNB has revised. Older history is kept as stored; cubes not yet in the file are added
-in full; if nothing changed, the CSV is not touched. The update is wrapkit's
-`update_frame`, so the same data gives the same bytes on every run. A stored
-file with other columns than the tidy shape raises
-`wrapkit.incremental.SchemaChangeError` instead of losing them.
+overwrites values the SNB has revised. Older history is kept as stored; cubes
+not yet in the file are added in full; if nothing changed, the CSV is not
+touched. The update is wrapkit's `update_frame`, so the same data gives the
+same bytes on every run. A stored file with other columns than the tidy shape
+raises `wrapkit.incremental.SchemaChangeError` instead of losing them.
+
+An update adds periods, not series: a stored cube keeps the series it holds.
+When a cube is downloaded and your `dim_sel` asks for items the file lacks, the
+client logs a warning that names them. To add them, delete the file and create
+it again.
 
 A cube's rows stay in the language they were first fetched in. If you update
 the file with another `lang`, `update_csv()` raises a `ValueError` that names
@@ -189,7 +194,12 @@ Version 0.3.0 and earlier did not apply the scale of the warehouse cubes, so
 their files hold values 1,000 or 1,000,000 times too small. `update_csv()`
 refuses to continue such a file with a `ValueError`: delete it and fetch it
 again. To tell, and to learn the file's language, it downloads each cube of an
-older file once, even if the SNB has not republished it.
+older file once, even if the SNB has not republished it. An older file whose
+labels are not the portal's current ones is refused too: it was made in another
+language, or the SNB has renamed a label since; the numbers are then right, but
+only a new file has one label per series. That first update also names the
+items of the cube that the file lacks, because these versions lost some when
+`dim_sel` left out a dimension.
 
 ```python
 client = SNBClient()
@@ -274,7 +284,8 @@ unknown cube, a portal error or an invalid argument prints a one-line
 The library logs to the `snb` logger and stays silent until you attach a
 handler: each request (its path, query, HTTP status and time), cache hits and
 each series parsed at `DEBUG`, one summary per fetch, export or update at
-`INFO`, and a warning when a selection returns nothing.
+`INFO`, and a warning when a selection returns nothing or a stored file lacks
+items that were asked for.
 
 ```python
 import logging
