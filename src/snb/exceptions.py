@@ -69,5 +69,7 @@ class SNBBlockedError(SNBError):
         super().__init__(
             f"The SNB data portal's firewall refused {url} [{status_code}] with "
             "its 'Technical Error' page. The client does not try to get past "
-            "it: check the request, slow down and try again later."
+            "it: check the request, slow down and try again later. It also "
+            "refuses very long addresses: name fewer items in dim_sel, or ask "
+            "for the whole cube without any filter."
         )

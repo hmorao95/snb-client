@@ -42,14 +42,25 @@ What the options mean:
 - `start` and `end` go to the portal as `fromDate` and `toDate`. Any precision
   works: `"2020"`, `"2020-Q2"`, `"2020-06"`, `"2020-06-15"`. The portal keeps
   every period that the bounds touch (`start="2026-09-15"` keeps September
-  2026 of a monthly cube), and an `end` period covers all of it.
+  2026 of a monthly cube), and an `end` period covers all of it. With `end`
+  and no `start` the history begins with the first period.
 - `dim_sel` keeps only some items: per dimension id, one item id or a list.
   Dimensions you leave out keep all their items. The ids come from
   `dimensions()`. An unknown item gives an empty result (the portal does not
-  report an error), and the client logs a warning. The portal answers a
-  selection without `fromDate` with only its last 13 periods, so when you give
-  `dim_sel` without `start` the client asks from the year 1000, which returns
-  the whole history.
+  report an error), and the client logs a warning; an unknown dimension raises
+  a `ValueError`.
+- A request with any of `start`, `end` and `dim_sel` always carries a first
+  period and the items of every dimension. Left to itself, the portal answers
+  a filtered request with only its default items for each dimension that the
+  request does not name (for `devkum` the monthly averages, not the
+  end-of-month rates), and without `fromDate` with only its last 13 periods.
+  So the client first asks for the cube's dimensions (one more small request),
+  and without `start` it asks from the year 1000, which returns the whole
+  history. The portal's firewall refuses very long addresses (one of 4,200
+  characters was refused, one of 324 was not; the limit is not published). If a
+  cube with many items raises `snb.SNBBlockedError` for that reason, name fewer
+  items in `dim_sel`, or fetch the whole cube without any of the three and
+  filter the frame.
 - `lang` selects the language of labels and metadata: `"en"` (default),
   `"de"` or `"fr"`. The portal answers any other language code in German, so
   the client refuses it.
@@ -64,7 +75,7 @@ What the options mean:
 | `cube_id` | The cube id (string; warehouse ids with `@`) |
 | `series_key` | One item id per dimension, joined by `.` (`"M0.EUR1"`) |
 | `description` | The item labels, joined by ` \| ` (`"Monthly average \| Europe - EUR 1"`), in the client's language |
-| `value` | `float64`; `NaN` where the portal has no value |
+| `value` | `float64`, in the unit of the `unit` column; `NaN` where the portal has no value |
 | `unit` | The series' unit (`"In percent"`, `"Rates at 11 am. in CHF"`), `<NA>` when the portal gives none |
 
 Rows are sorted by `cube_id`, `series_key`, `description`, then `date`.
@@ -72,9 +83,12 @@ Rows are sorted by `cube_id`, `series_key`, `description`, then `date`.
 with `labels=True`). `as_polars=True` returns a `polars.DataFrame` (install the
 `polars` extra: `pip install "snb-client[polars]"`).
 
-Values are as the portal sends them. Some warehouse cubes carry a `scale`
-(such as `"3"`) next to values already in full units: it is a display hint
-and is left in the raw answer (`get_data_raw`), not applied.
+The data warehouse cubes send their values as thousands or millions of the
+unit they name, with a `scale` (`"3"` or `"6"`) that says so. `get_data()`
+applies it: values are multiplied by ten to the power of the scale, so the
+unit `CHF` means francs. The table cubes send no scale and name the magnitude
+in the unit or the label (`"In CHF millions"`); their values are as the portal
+sends them. `get_data_raw()` returns the numbers and the `scale` unaltered.
 
 ## Finding cubes
 
@@ -97,15 +111,35 @@ time, and they may change without notice.
 
 `update_csv()` keeps a tidy CSV current. It first asks each cube's publication
 stamp (`last_update`, one small request) and skips the cubes whose stamp has
-not changed since the last run; the stamps are kept in a small JSON file next
-to the CSV (`<name>.csv.snb.json`). For a republished cube it fetches the
-series the file holds from `lookback_days` (730, two years, by default) before
-their last stored date, appends new periods and overwrites values the SNB has
-revised. Older history is kept as stored; cubes not yet in the file are added
-in full; if nothing changed, the CSV is not touched. The update is wrapkit's
-`update_frame`, so the same data gives the same bytes on every run. A stored
-file with other columns than the tidy shape raises
-`wrapkit.incremental.SchemaChangeError` instead of losing them.
+not changed since the last run; the stamps and the language are kept in a
+small JSON file next to the CSV (`<name>.csv.snb.json`). For a republished
+cube it fetches the series the file holds from `lookback_days` (730, two
+years, by default) before their last stored date, appends new periods and
+overwrites values the SNB has revised. Older history is kept as stored; cubes
+not yet in the file are added in full; if nothing changed, the CSV is not
+touched. The update is wrapkit's `update_frame`, so the same data gives the
+same bytes on every run. A stored file with other columns than the tidy shape
+raises `wrapkit.incremental.SchemaChangeError` instead of losing them.
+
+An update adds periods, not series: a stored cube keeps the series it holds.
+When a cube is downloaded and your `dim_sel` asks for items the file lacks, the
+client logs a warning that names them. To add them, delete the file and create
+it again.
+
+A cube's rows stay in the language they were first fetched in. If you update
+the file with another `lang`, `update_csv()` raises a `ValueError` that names
+both languages, since labels and units would otherwise change within a series.
+
+Version 0.3.0 and earlier did not apply the scale of the warehouse cubes, so
+their files hold values 1,000 or 1,000,000 times too small. `update_csv()`
+refuses to continue such a file with a `ValueError`: delete it and fetch it
+again. To tell, and to learn the file's language, it downloads each cube of an
+older file once, even if the SNB has not republished it. An older file whose
+labels are not the portal's current ones is refused too: it was made in another
+language, or the SNB has renamed a label since; the numbers are then right, but
+only a new file has one label per series. That first update also names the
+items of the cube that the file lacks, because these versions lost some when
+`dim_sel` left out a dimension.
 
 ```python
 client = SNBClient()
@@ -190,7 +224,8 @@ unknown cube, a portal error or an invalid argument prints a one-line
 The library logs to the `snb` logger and stays silent until you attach a
 handler: each request (its path, query, HTTP status and time), cache hits and
 each series parsed at `DEBUG`, one summary per fetch, export or update at
-`INFO`, and a warning when a selection returns nothing.
+`INFO`, and a warning when a selection returns nothing or a stored file lacks
+items that were asked for.
 
 ```python
 import logging

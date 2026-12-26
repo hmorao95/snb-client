@@ -2,7 +2,7 @@
 This module holds one optional smoke test against the real SNB data portal.
 
 Deselected by default (``-m 'not live'`` in the pytest options); run it with
-``uv run pytest -m live --no-cov``. It sends three small requests.
+``uv run pytest -m live --no-cov``. It sends four small requests.
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations

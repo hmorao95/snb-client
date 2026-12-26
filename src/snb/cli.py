@@ -50,6 +50,7 @@ from snb.client import DEFAULT_LOOKBACK_DAYS, SNBClient  # For the look-back and
 from snb.exceptions import SNBError  # For catching the package's errors
 
 if TYPE_CHECKING:
+    import pandas as pd  # For the frame type
     from wrapkit.cache import CacheDir  # For the cache directory type
 
 # The package logger (the client logs to it); the CLI attaches its handlers here.
@@ -127,6 +128,24 @@ def _lookback_days(value: Any) -> int:
     raise ValueError(msg)
 
 
+def _csv_text(frame: pd.DataFrame) -> str:
+    """
+    This function renders a frame as the CSV text a command prints.
+
+    The lines end in a plain newline: the output stream turns it into the
+    system's line end, and the Windows line ends pandas writes would become
+    a blank line after every row. Fire adds the last newline.
+
+    Args:
+        frame: The rows to print.
+
+    Returns:
+        The CSV text, without a final newline.
+    """
+    text = frame.to_csv(index=False, date_format="%Y-%m-%d", lineterminator="\n")
+    return text.removesuffix("\n")
+
+
 class SNBCLI:
     """This class queries the Swiss National Bank data portal from the command line."""
 
@@ -191,7 +210,7 @@ class SNBCLI:
         """
         with self._client() as client:
             frame = client.dimensions_frame(str(cube))
-        return frame.to_csv(index=False)
+        return _csv_text(frame)
 
     def last_update(self, cube: str) -> dict[str, str]:
         """
@@ -245,7 +264,7 @@ class SNBCLI:
         """
         with self._client() as client:
             frame = client.topics()
-        return frame.to_csv(index=False)
+        return _csv_text(frame)
 
     def data(
         self,
@@ -279,7 +298,7 @@ class SNBCLI:
                 wide=wide,
                 labels=labels,
             )
-        return frame.to_csv(index=False, date_format="%Y-%m-%d")
+        return _csv_text(frame)
 
     def to_csv(
         self,

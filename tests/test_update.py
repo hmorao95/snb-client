@@ -15,6 +15,8 @@ from snb.client import STATE_SUFFIX  # For the state file suffix
 from tests.conftest import (
     FX,  # For the FX cube id
     GDP,  # For the GDP cube id
+    WAREHOUSE,  # For the warehouse cube id
+    WAREHOUSE_URL,  # For the warehouse cube's URL form
     add_route,  # For the mocked routes
     load,  # For loading the fixtures
 )
@@ -22,6 +24,7 @@ from tests.conftest import (
 FX_DATA = f"api/cube/{FX}/data/json/en"
 FX_LAST = f"api/cube/{FX}/lastUpdate"
 FX_DIMS = f"api/cube/{FX}/dimensions/en"
+BANKS = f"api/warehouse/cube/{WAREHOUSE_URL}"
 
 
 def _stamp(value: str) -> dict[str, str]:
@@ -32,6 +35,7 @@ def _stamp(value: str) -> dict[str, str]:
 def _first_run(client, path):
     """This function creates the CSV with the two EUR/USD series."""
     add_route(FX_LAST, "lastupdate_devkum")
+    add_route(FX_DIMS, "dims_devkum")
     add_route(
         FX_DATA,
         "data_devkum",
@@ -50,7 +54,20 @@ def test_first_run_writes_file_and_state(client, tmp_path):
     assert stored.columns.tolist()[:3] == ["date", "cube_id", "series_key"]
     assert len(stored) == 8
     state = json.loads((tmp_path / f"fx.csv{STATE_SUFFIX}").read_text("utf-8"))
-    assert state == {FX: "20261201_1430"}
+    assert state == {FX: {"lang": "en", "published": "20261201_1430"}}
+
+
+@responses.activate
+def test_first_run_names_every_dimension(client, tmp_path):
+    """This function checks that a dim_sel that leaves a dimension out stores all of that dimension's items."""
+    add_route(FX_LAST, "lastupdate_devkum")
+    add_route(FX_DIMS, "dims_devkum")
+    add_route(
+        FX_DATA,
+        "data_devkum",
+        params={"fromDate": "1000", "dimSel": "D0(M0,M1),D1(USD1)"},
+    )
+    assert len(client.update_csv(tmp_path / "x.csv", FX, dim_sel={"D1": "USD1"})) == 8
 
 
 @responses.activate
@@ -100,7 +117,7 @@ def test_republished_cube_adds_and_revises(client, tmp_path):
     ]
     assert eur_aug["value"].iloc[0] == pytest.approx(9.0)
     state = json.loads((tmp_path / f"fx.csv{STATE_SUFFIX}").read_text("utf-8"))
-    assert state[FX] == "20261211_1430"
+    assert state[FX]["published"] == "20261211_1430"
 
 
 @responses.activate
@@ -117,7 +134,7 @@ def test_republished_without_changes(client, tmp_path):
     assert changed.empty
     assert path.read_bytes() == before
     state = json.loads((tmp_path / f"fx.csv{STATE_SUFFIX}").read_text("utf-8"))
-    assert state[FX] == "20261211_1430"
+    assert state[FX]["published"] == "20261211_1430"
 
 
 def _with_december() -> dict[str, Any]:
@@ -200,14 +217,245 @@ def test_force_and_new_cube(client, tmp_path):
 
 @responses.activate
 def test_unsplittable_keys_fetch_whole_cube(client, tmp_path):
-    """This function checks that keys that do not match the dimensions fetch the cube without dimSel."""
+    """This function checks that keys that do not match the dimensions fetch every item of the cube."""
     path = tmp_path / "fx.csv"
     _first_run(client, path)
     responses.reset()
     add_route(FX_LAST, _stamp("20261211_1430"))
-    add_route(FX_DIMS, {"cubeId": FX, "dimensions": [{"id": "D0", "name": "x"}]})
-    add_route(FX_DATA, "data_devkum", params={"fromDate": "2024-11-01"})
+    items = [{"id": "M0", "name": "a"}, {"id": "M1", "name": "b"}]
+    dims = [{"id": "D0", "name": "x", "dimensionItems": items}]
+    add_route(FX_DIMS, {"cubeId": FX, "dimensions": dims})
+    add_route(
+        FX_DATA,
+        "data_devkum",
+        params={"fromDate": "2024-11-01", "dimSel": "D0(M0,M1)"},
+    )
     assert client.update_csv(path).empty
+
+
+def _serve_banks(stamp, answer="data_warehouse"):
+    """This function serves the warehouse cube, whose values have scale 3, under a publication stamp."""
+    responses.reset()
+    add_route(f"{BANKS}/lastUpdate", _stamp(stamp))
+    add_route(f"{BANKS}/dimensions/en", "dims_warehouse")
+    add_route(f"{BANKS}/data/json/en", answer)
+
+
+def _as_stored_before(path, factor=1.0):
+    """This function turns a CSV and its state file into what version 0.3.0 wrote: bare stamps."""
+    stored = pd.read_csv(path)
+    stored["value"] *= factor
+    stored.to_csv(path, index=False, lineterminator="\n")
+    state_path = path.with_name(path.name + STATE_SUFFIX)
+    state = json.loads(state_path.read_text("utf-8"))
+    bare = {k: v["published"] if isinstance(v, dict) else v for k, v in state.items()}
+    state_path.write_text(json.dumps(bare), "utf-8")
+    return state_path
+
+
+@pytest.mark.parametrize("stamp", ["20261201_1430", "20270601_0900"])
+@responses.activate
+def test_old_file_without_the_scale_is_refused(client, tmp_path, stamp):
+    """This function checks that a file of unscaled values is not mixed with scaled ones, republished or not."""
+    path = tmp_path / "banks.csv"
+    _serve_banks("20261201_1430")
+    client.update_csv(path, WAREHOUSE)
+    state_path = _as_stored_before(path, 0.001)
+    before = (path.read_bytes(), state_path.read_bytes())
+    _serve_banks(stamp)
+    with pytest.raises(ValueError, match=r"scale.*[Dd]elete the file"):
+        client.update_csv(path)
+    assert (path.read_bytes(), state_path.read_bytes()) == before
+    # Deleting the CSV, as the message says, is enough.
+    path.unlink()
+    client.update_csv(path, WAREHOUSE)
+    assert pd.read_csv(path)["value"].tolist() == [3.0e12, 3.5e12]
+
+
+@responses.activate
+def test_old_file_that_cannot_be_judged_is_refused(client, tmp_path):
+    """This function checks that stored zeros, which fit any scale, do not let an old file through."""
+    path = tmp_path / "banks.csv"
+    _serve_banks("20261201_1430")
+    client.update_csv(path, WAREHOUSE)
+    _as_stored_before(path, 0.0)
+    _serve_banks("20270601_0900")
+    with pytest.raises(ValueError, match="scale"):
+        client.update_csv(path)
+
+
+@responses.activate
+def test_scaled_file_is_updated(client, tmp_path):
+    """This function checks that a file of scaled values grows in the same units, revisions included."""
+    path = tmp_path / "banks.csv"
+    _serve_banks("20261201_1430")
+    client.update_csv(path, WAREHOUSE)
+    fresh = load("data_warehouse")
+    values = fresh["timeseries"][0]["values"]
+    values[1]["value"] = 3.0e6  # even a revision by a factor of about 1,000
+    values.append({"date": "2026", "value": 4.0e9})
+    _serve_banks("20270601_0900", fresh)
+    assert len(client.update_csv(path)) == 2
+    assert pd.read_csv(path)["value"].tolist() == [3.0e12, 3.0e9, 4.0e12]
+
+
+@responses.activate
+def test_exported_file_is_continued(client, tmp_path):
+    """This function checks that a file of scaled values without a state file (from to_csv) is updated."""
+    path = tmp_path / "banks.csv"
+    _serve_banks("20261201_1430")
+    client.to_csv(path, WAREHOUSE)
+    assert client.update_csv(path).empty
+    assert pd.read_csv(path)["value"].tolist() == [3.0e12, 3.5e12]
+
+
+@responses.activate
+def test_old_file_without_scaled_series_is_updated(client, tmp_path):
+    """This function checks that an old file of a cube without a scale is checked once, then skipped as before."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)
+    before = path.read_bytes()
+    _as_stored_before(path)
+    responses.reset()
+    add_route(FX_LAST, "lastupdate_devkum")
+    add_route(FX_DIMS, "dims_devkum")
+    add_route(FX_DATA, "data_devkum")
+    assert client.update_csv(path).empty
+    assert len(responses.calls) == 3  # downloaded although the stamp is unchanged
+    assert path.read_bytes() == before
+    responses.reset()
+    add_route(FX_LAST, "lastupdate_devkum")
+    assert client.update_csv(path).empty
+    assert len(responses.calls) == 1
+
+
+@responses.activate
+def test_items_the_file_lacks_are_named(client, tmp_path, caplog):
+    """This function checks that an update says which items of the cube, or of dim_sel, a stored file lacks."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)  # holds M0.EUR1 and M0.USD1
+    _as_stored_before(path)
+    responses.reset()
+    add_route(FX_LAST, "lastupdate_devkum")
+    add_route(FX_DIMS, "dims_devkum")
+    add_route(FX_DATA, "data_devkum")
+
+    def warnings(**options):
+        caplog.clear()
+        assert client.update_csv(path, FX, **options).empty
+        return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+    # A file of an earlier version, whose dim_sel may have lost items.
+    (message,) = warnings()
+    assert "1 of 2 items of D0 (M1) and 1 of 3 items of D1 (GBP1)" in message
+    assert "delete the file" in message
+    # Checked once: no warning about items left out on purpose on every run.
+    assert warnings(force=True) == []
+    assert warnings(force=True, dim_sel="D0(M0),D1(EUR1,USD1)") == []
+    # An item that is asked for but not in the file is never left silent.
+    (message,) = warnings(force=True, dim_sel={"D0": "M0", "D1": iter(["GBP1"])})
+    assert "for 1 of 1 items of D1 (GBP1)." in message
+
+
+@responses.activate
+def test_old_file_stays_unchecked_while_a_series_is_missing(client, tmp_path):
+    """This function checks that a cube counts as checked only once the portal sent all its stored series."""
+    path = tmp_path / "banks.csv"
+    _serve_banks("20261201_1430")
+    client.update_csv(path, WAREHOUSE)
+    state_path = _as_stored_before(path, 0.001)
+    _serve_banks("20270601_0900", {"timeseries": []})
+    assert client.update_csv(path).empty
+    assert json.loads(state_path.read_text("utf-8")) == {WAREHOUSE: "20270601_0900"}
+    _serve_banks("20270601_0900")
+    with pytest.raises(ValueError, match="scale"):
+        client.update_csv(path)
+
+
+def _relabelled(name="Monatsmittel", unit="Kurse in CHF"):
+    """This function returns the FX answer with other labels and unit texts, as another language has."""
+    answer = load("data_devkum")
+    for series in answer["timeseries"]:
+        series["header"][0]["dimItem"] = name
+        series["metadata"]["unit"] = unit
+    return answer
+
+
+def _serve_german(stamp):
+    """This function serves the FX cube to a client with lang="de"."""
+    responses.reset()
+    add_route(FX_LAST, _stamp(stamp))
+    add_route(f"api/cube/{FX}/dimensions/de", "dims_devkum")
+    add_route(f"api/cube/{FX}/data/json/de", _relabelled())
+
+
+@pytest.mark.parametrize("stamp", ["20261201_1430", "20261211_1430"])
+@responses.activate
+def test_other_language_is_refused(client, tmp_path, stamp):
+    """This function checks that a file keeps one language: another one is refused by name, before any request."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)
+    before = path.read_bytes()
+    _serve_german(stamp)
+    with (
+        SNBClient(lang="de") as german,
+        pytest.raises(ValueError, match=r"'en'.*'de'.*[Dd]elete the file"),
+    ):
+        german.update_csv(path)
+    assert path.read_bytes() == before
+    assert len(responses.calls) == 0
+
+
+@responses.activate
+def test_other_language_in_an_old_file_is_refused(client, tmp_path):
+    """This function checks that a file whose language was not recorded is judged by its labels."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)
+    state_path = _as_stored_before(path)
+    before = (path.read_bytes(), state_path.read_bytes())
+    _serve_german("20261211_1430")
+    with (
+        SNBClient(lang="de") as german,
+        pytest.raises(ValueError, match=r"M0\.EUR1.*Monthly average.*Monatsmittel"),
+    ):
+        german.update_csv(path)
+    assert (path.read_bytes(), state_path.read_bytes()) == before
+
+
+@responses.activate
+def test_language_is_recorded(client, tmp_path):
+    """This function checks that the state file names the language, also for an old file once it is checked."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)
+    entry = {FX: {"lang": "en", "published": "20261201_1430"}}
+    state_path = path.with_name(path.name + STATE_SUFFIX)
+    assert json.loads(state_path.read_text("utf-8")) == entry
+    _as_stored_before(path)
+    responses.reset()
+    add_route(FX_LAST, "lastupdate_devkum")
+    add_route(FX_DIMS, "dims_devkum")
+    add_route(FX_DATA, "data_devkum")
+    client.update_csv(path)
+    assert json.loads(state_path.read_text("utf-8")) == entry
+
+
+@responses.activate
+def test_renamed_label_keeps_dates_in_order(client, tmp_path):
+    """This function checks that a label the SNB renames does not put the recent rows before the older ones."""
+    path = tmp_path / "fx.csv"
+    _first_run(client, path)
+    responses.reset()
+    add_route(FX_LAST, _stamp("20261211_1430"))
+    add_route(FX_DIMS, "dims_devkum")
+    answer = _relabelled("Average", "Rates at 11 am. in CHF")
+    for series in answer["timeseries"]:
+        del series["values"][0]
+    add_route(FX_DATA, answer)
+    client.update_csv(path, lookback_days=30)
+    stored = pd.read_csv(path)
+    for _, rows in stored.groupby("series_key"):
+        assert rows["date"].is_monotonic_increasing
+        assert rows["description"].nunique() == 2
 
 
 def test_state_file_unreadable_means_download(tmp_path):

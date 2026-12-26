@@ -7,6 +7,89 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `get_data`, `get_data_raw`, `to_csv`, `to_excel`, `to_parquet` and the
+  matching commands lost whole series when `start` or `end` was given without
+  `dim_sel`, or when `dim_sel` left a dimension out, although the
+  documentation promised all of its items. Once a request carries any filter,
+  the portal returns only its default items for each dimension the request does
+  not name. With a start date the exchange-rate cube `devkum` came back with 28
+  of its 54 series (no end-of-month rates), and the banks' balance sheet
+  `BSTA@SNB.JAHR_U.BIL.AKT.TOT` with 48 of 54 (no US dollar, no other
+  currencies). No warning was logged. The first run of `update_csv` with such a
+  `dim_sel` was affected too. The client now names every item of the dimensions
+  you leave out. Cubes whose default is every item (`rendoblim`) were complete.
+  Wrong since 0.1.0.
+- `end` without `start` returned nothing, or only the most recent periods,
+  instead of the history up to that date. Wrong since 0.1.0.
+- Values of data warehouse cubes were too small for the unit they were
+  labelled with: by a factor of 1,000 for the banking statistics (thousands of
+  francs labelled `CHF`), and by 1,000,000 for the foreign exchange turnover
+  cube `BIZ@SNB.DDUM.FXD.FET.SPT` (millions of dollars labelled `USD`). The
+  portal sends the magnitude in a separate field, `scale`, which the client
+  ignored and the documentation wrongly called a display hint. Values are now
+  multiplied by ten to the power of the scale and agree with the `unit`
+  column. Table cubes (`devkum`, `rendoblim`) name the magnitude in the unit
+  and do not change; neither does `get_data_raw`. Wrong since 0.1.0.
+- `update_csv` mixed two languages in one series when a file was updated with
+  another `lang` than it was made with (for example without `--lang de` on the
+  second run): the rows of the last two years got the new labels and units,
+  were reported as revised although no number had changed, and could end up
+  before the older rows. The language is now kept in the `.snb.json` file, and
+  another one raises a `ValueError` that names both. The rows of a CSV are
+  ordered by cube, series and date, so a label the SNB renames no longer puts
+  recent rows before older ones. Wrong since 0.1.0.
+- On Windows, `snb data`, `snb dimensions` and `snb topics` wrote a blank line
+  after every row when their output was redirected to a file. The numbers were
+  right.
+
+### Changed
+
+- **The numbers of warehouse cubes change** (see above). `update_csv` refuses,
+  with a `ValueError`, to update a CSV whose stored values lack the scale, so
+  a file never mixes both magnitudes.
+- After the upgrade, the first `update_csv` of an existing file downloads each
+  cube once even if the SNB has not republished it, to check the stored
+  values and labels. A file whose labels or units differ from the portal's
+  current ones (another language, or a label renamed by the SNB) is then
+  refused. Entries in the `.snb.json` file are now objects
+  (`{"published": ..., "lang": ...}`); files of earlier versions are read as
+  before.
+- That first `update_csv` also logs a warning that names the items of the cube
+  the file holds no series for, since a `dim_sel` that left out a dimension lost
+  some (see above). An update that downloads a cube logs the same warning when
+  `dim_sel` asks for items the file lacks; they used to be ignored silently.
+- A call with `start`, `end` or `dim_sel` costs one more small request, for the
+  cube's dimensions (cached like any other answer when you use a cache).
+- Such a call now names every item, so its address is long for a cube with many
+  items, and the portal's firewall refuses very long addresses (one of 4,200
+  characters was refused, one of 324 was not). The call then raises
+  `SNBBlockedError`, whose message says what to do: name fewer items, or fetch
+  the whole cube without a filter.
+- A `dim_sel` that names a dimension the cube does not have raises a
+  `ValueError` that lists the cube's dimensions.
+- A `scale` that is not a whole number raises a `ValueError` rather than
+  giving a wrong value.
+
+### Files to fetch again
+
+- Files written by `to_csv`, `to_excel` or `to_parquet` (or their commands)
+  with `start` or `end` and without a `dim_sel` that names every dimension:
+  export them again.
+- Files written with a `dim_sel` that leaves out a dimension, CSV files of
+  `update_csv` included: `update_csv` refreshes only the series a file already
+  holds, so delete the file and create it again. A CSV that `update_csv`
+  created without `dim_sel` holds every series.
+- Every stored file with values of a warehouse cube (an id with `@`), however
+  it was made: delete it and fetch it again. Multiplying the `value` column by
+  1,000 (or by 1,000,000 for the turnover cube) gives the same numbers.
+  `update_csv` alone cannot repair a file, since it rewrites only the last two
+  years.
+- CSV files updated with another language than the one they were made with
+  (look for two descriptions of one `series_key`): delete the file and fetch
+  it again. Their numbers are right.
+
 ## [0.3.0] - 2026-12-24
 
 ### Fixed

@@ -21,6 +21,7 @@ from snb.cli import (
 from tests.conftest import FX, add_route  # For the FX cube id and mocked routes
 
 FX_DATA = f"api/cube/{FX}/data/json/en"
+FX_DIMS = f"api/cube/{FX}/dimensions/en"
 
 
 def test_names_are_flattened():
@@ -46,6 +47,7 @@ def test_lookback_days_must_be_whole(bad):
 @responses.activate
 def test_data(capsys):
     """This function checks that ``snb data`` prints CSV and returns it, with filters passed on."""
+    add_route(FX_DIMS, "dims_devkum")
     add_route(
         FX_DATA,
         "data_devkum",
@@ -66,6 +68,21 @@ def test_data(capsys):
     assert len(frame) == 8
     assert frame["date"].iloc[0] == "2026-08-01"
     assert "M0.EUR1" in capsys.readouterr().out
+
+
+@responses.activate
+def test_printed_csv_has_no_blank_lines(capsys):
+    """This function checks that printed CSV uses plain line ends, which the console turns into the system's."""
+    add_route(FX_DATA, "data_devkum")
+    add_route(FX_DIMS, "dims_devkum")
+    add_route("json/application/properties", "properties")
+    add_route("json/topic/getTopicsWithRootSubTopics", "topics")
+    for command, rows in ((["data", FX], 8), (["dimensions", FX], 5), (["topics"], 4)):
+        main(command)
+        printed = capsys.readouterr().out
+        assert "\r" not in printed
+        assert printed.endswith("\n")
+        assert len(printed.removesuffix("\n").split("\n")) == rows + 1
 
 
 @responses.activate
@@ -131,6 +148,7 @@ def test_file_commands(tmp_path):
 def test_update_csv(tmp_path):
     """This function checks that ``update-csv`` creates the file, then skips an unchanged cube."""
     add_route(f"api/cube/{FX}/lastUpdate", "lastupdate_devkum")
+    add_route(FX_DIMS, "dims_devkum")
     add_route(FX_DATA, "data_devkum")
     path = tmp_path / "fx.csv"
     first = main(["update-csv", str(path), FX, "--dim-sel", "D0(M0),D1(EUR1,USD1)"])

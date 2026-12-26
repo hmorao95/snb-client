@@ -98,7 +98,7 @@ uv lock --check
 
 `uv run pytest` also enforces test coverage >= 95% (`fail_under` in
 `[tool.coverage.report]`) and deselects the `live` test; run that one with
-`uv run pytest -m live --no-cov` (three small requests). The docs build runs
+`uv run pytest -m live --no-cov` (four small requests). The docs build runs
 in its own workflow (`.github/workflows/docs.yml`). `docs/usage.md` mirrors
 the README from "Usage" to "Errors": keep them in step when a feature changes.
 
@@ -195,12 +195,26 @@ cross-checked with the CRAN packages `SNBdata` and `bbk`.
 - Query parameters on `data`: `fromDate`, `toDate`, `dimSel`. Dates in any
   precision are accepted and matched to the containing period
   (`fromDate=2026-09-15` keeps `2026-09` of a monthly cube;
-  `fromDate=2026&toDate=2026-02` works). `dimSel=D0(M0),D1(EUR1,USD1)`;
-  dimensions left out keep all items. **With `dimSel` but no `fromDate`, only
-  the last 13 periods come back** (rendoblim: 2024-07 to 2025-07 instead of
-  1988 onwards); `fromDate=1000` (and `1900`) return the full history, so the
-  client sends `fromDate=1000` with a selection when `start` is not given.
-  Without `dimSel` the full history comes back by default.
+  `fromDate=2026&toDate=2026-02` works). `dimSel=D0(M0),D1(EUR1,USD1)`.
+- With no query parameter at all, every series and the full history come back.
+  **With any query parameter, a dimension that `dimSel` does not name keeps
+  only the portal's default items** (checked 2026-12-25): with `fromDate`
+  alone, `devkum` returned 28 of its 54 series (no end-of-month rates) and
+  `BSTA@SNB.JAHR_U.BIL.AKT.TOT` 48 of 54 (no US dollar, no other currencies);
+  `dimSel=D1(EUR1,USD1)` on `devkum` returned the monthly averages only. For
+  some cubes the default is every item (`rendoblim`), so do not check the rule
+  on those. Naming every item of every dimension returns all the series, which
+  `_whole_selection` does from the cube's `dimensions` (checked on both cubes:
+  54 series, with the values of the unfiltered answer).
+- **The firewall refuses very long addresses**: `devkum` with every item named
+  (324 characters) was answered, the same request with the items repeated up to
+  4,200 characters got the firewall page with HTTP 400 (checked 2026-12-26). The
+  limit in between is not known, and the client has no fallback.
+- **With a query parameter but no `fromDate`, only the last 13 periods come
+  back** (seen with `dimSel`: rendoblim 2024-07 to 2025-07 instead of 1988
+  onwards; `devkum` with `toDate=2020` alone returned series without values);
+  `fromDate=1000` (and `1900`) return the full history, so the client sends
+  `fromDate=1000` with `dim_sel` or `end` when `start` is not given.
 - `lang`: `en`, `de`, `fr` verified. `it` (and presumably any other code) is
   answered in German with HTTP 200.
 - Period labels in `values[].date`: `2024` (annual, `P1Y`), `2025-Q3`
@@ -209,9 +223,13 @@ cross-checked with the CRAN packages `SNBdata` and `bbk`.
   `YYYY-S1` are read in case.
 - `metadata.key` is `EPB@SNB.{cube}{codes}` for tables and
   `BSTA@SNB....{codes}` for warehouse cubes; the codes in braces are in
-  dimension order. `unit` may be missing (`gdpap`). `scale` is `""` or a
-  digit string (`"3"` on a warehouse cube whose values are already in full
-  CHF): a display hint, not applied.
+  dimension order. `unit` may be missing (`gdpap`). `scale` is `""` (table
+  cubes, whose unit or label names the magnitude) or a digit string: the power
+  of ten the values are given in. Warehouse banking cubes send `"3"` with unit
+  `CHF`, `BIZ@SNB.DDUM.FXD.FET.SPT` `"6"` with unit `USD`. Checked 2026-12-25:
+  the total of all banks in `BSTA@SNB.JAHR_U.BIL.AKT.TOT` has the digits of
+  the published CHF 3,191.3 billion for 2025, divided by 1,000. `_to_tidy`
+  applies it per series; `get_data_raw` does not.
 - Header labels join groups and item with `" - "`
   (`"Europe - EUR 1"`); the item name itself may contain an en dash
   (`"United States – USD 1"`).

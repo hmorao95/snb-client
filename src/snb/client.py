@@ -13,8 +13,11 @@ back as typed models or tidy :class:`pandas.DataFrame` objects.
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import json  # For reading and writing the state file
+import math  # For comparing stored values with rescaled ones
 import re  # For parsing periods, series keys and dimSel
+from decimal import Decimal  # For applying a scale without rounding noise
 from pathlib import Path  # For the output and state file paths
+from statistics import median  # For judging the stored values as a whole
 from typing import TYPE_CHECKING, Any, Literal, overload, override  # For type hints
 from urllib.parse import (
     urlencode,  # For the request log line
@@ -90,12 +93,16 @@ RETRY_POLICY = RetryPolicy()
 #: The dimension columns of the tidy shape, between ``date`` and ``value``.
 TIDY_DIMS = ("cube_id", "series_key", "description")
 
-#: The ``fromDate`` sent when ``dim_sel`` is given without ``start``: without
-#: one, the portal answers a selection with only its last 13 periods.
+#: The ``fromDate`` sent when ``dim_sel`` or ``end`` is given without ``start``:
+#: without one, the portal answers a filtered request with only its last 13
+#: periods.
 FULL_HISTORY_FROM = "1000"
 
 #: Suffix of the file :meth:`SNBClient.update_csv` keeps next to a CSV, holding
 #: each cube's publication stamp so unchanged cubes are not downloaded again.
+#: An entry is ``{"published": stamp, "lang": language}``; up to version 0.3.0
+#: it was the bare stamp, which marks rows whose scale was not applied and
+#: whose language is not known.
 STATE_SUFFIX = ".snb.json"
 
 # The package logger. As a library it only emits records; its NullHandler keeps
@@ -117,6 +124,9 @@ _KEY_CODES = re.compile(r"\{([^}]*)\}\s*$")
 
 # A dimension selection the portal accepts: D0(M0),D1(EUR1,USD1).
 _DIM_SEL = re.compile(r"^\s*[^(),\s]+\([^()]+\)(\s*,\s*[^(),\s]+\([^()]+\))*\s*$")
+
+# One dimension of such a selection: its id and its items.
+_DIM_PART = re.compile(r"([^(),]+)\(([^()]+)\)")
 
 # Separator of the codes in ``series_key`` (one code per dimension).
 _KEY_SEP = "."
@@ -553,10 +563,12 @@ class SNBClient(BaseClient):
             dim_sel: ``dimSel``: the items to keep (see :meth:`get_data`).
 
         Returns:
-            ``{"timeseries": [...]}`` as the portal sends it.
+            ``{"timeseries": [...]}`` as the portal sends it: a series'
+            ``metadata.scale`` is not applied to its values here.
 
         Raises:
-            ValueError: If the answer has no ``timeseries`` list.
+            ValueError: If the answer has no ``timeseries`` list, or
+                ``dim_sel`` names a dimension the cube does not have.
         """  # ruff: ignore[extraneous-docstring-exception] - raised by _data_raw
         return self._data_raw(cube, start=start, end=end, dim_sel=dim_sel, cache=True)
 
@@ -568,9 +580,16 @@ class SNBClient(BaseClient):
         end: str | None,
         dim_sel: str | Mapping[str, str | Iterable[str]] | None,
         cache: bool,
+        dims: list[Dimension] | None = None,
     ) -> dict[str, Any]:
         """
         This method does the work of :meth:`get_data_raw`, with or without the cache.
+
+        Without a query the portal returns every series and the whole history.
+        As soon as one query parameter is sent, it gives each dimension that
+        ``dimSel`` does not name only its default items, and without
+        ``fromDate`` only its last periods. So a request with any filter
+        carries a ``fromDate`` and names every dimension.
 
         Args:
             cube: A table or warehouse cube id.
@@ -578,6 +597,8 @@ class SNBClient(BaseClient):
             end: The last period.
             dim_sel: The items to keep.
             cache: Whether the answer may come from, and go to, the disk cache.
+            dims: The cube's dimensions, when the caller has them; otherwise
+                a request with a filter fetches them first.
 
         Returns:
             ``{"timeseries": [...]}`` as the portal sends it.
@@ -587,16 +608,18 @@ class SNBClient(BaseClient):
         """
         cube_id, root = _cube_root(cube)
         params: list[tuple[str, str]] = []
-        if start is not None:
-            params.append(("fromDate", _date_param(start, "start")))
-        elif dim_sel is not None:
-            # With dimSel but no fromDate the portal returns only the last 13
-            # periods; an early fromDate brings back the whole history.
-            params.append(("fromDate", FULL_HISTORY_FROM))
-        if end is not None:
-            params.append(("toDate", _date_param(end, "end")))
-        if dim_sel is not None:
-            params.append(("dimSel", dim_sel_text(dim_sel)))
+        if start is not None or end is not None or dim_sel is not None:
+            # The arguments are checked before the dimensions are asked for.
+            since = FULL_HISTORY_FROM if start is None else _date_param(start, "start")
+            params.append(("fromDate", since))
+            if end is not None:
+                params.append(("toDate", _date_param(end, "end")))
+            given = None if dim_sel is None else dim_sel_text(dim_sel)
+            if dims is None:
+                dims = self._dimensions(cube, cache=cache)
+            selection = _whole_selection(cube_id, given, dims)
+            if selection is not None:
+                params.append(("dimSel", selection))
         data = _as_dict(
             self._get(
                 f"{root}/data/json/{self.lang}", params, cache=cache, cube_id=cube_id
@@ -647,7 +670,9 @@ class SNBClient(BaseClient):
         """
         This method fetches a cube's data as a tidy (or wide) DataFrame.
 
-        One request. The portal filters periods and items itself.
+        The portal filters periods and items itself. A call with ``start``,
+        ``end`` or ``dim_sel`` costs two requests (the cube's dimensions, then
+        the data), any other call one.
 
         Args:
             cube: A table cube id (``"devkum"``) or a warehouse cube id
@@ -657,14 +682,17 @@ class SNBClient(BaseClient):
                 ``"2020-06"`` or ``"2020-06-15"``. The portal keeps the period
                 that contains it (``"2026-09-15"`` keeps September 2026 of a
                 monthly cube).
-            end: Last period, likewise; a period covers all of it.
+            end: Last period, likewise; a period covers all of it. Without
+                ``start``, the history begins with the first period.
             dim_sel: The items to keep, per dimension: a mapping
                 (``{"D0": "M0", "D1": ["EUR1", "USD1"]}``) or the portal's own
                 text (``"D0(M0),D1(EUR1,USD1)"``). Dimensions left out keep all
-                their items. Ids come from :meth:`dimensions`. An unknown item
-                gives an empty result, not an error. Without ``start``, the
-                client sends ``fromDate=1000`` with a selection, since the
-                portal would otherwise return only its last 13 periods.
+                their items: the client names each one, since the portal would
+                otherwise return only its default items. Ids come from
+                :meth:`dimensions`. An unknown item gives an empty result, an
+                unknown dimension an error. Without ``start``, the client
+                sends ``fromDate=1000``, since the portal would otherwise
+                return only its last 13 periods.
             wide: When ``True``, pivot to ``date`` plus one column per series.
             labels: With ``wide=True``, name the columns by the series'
                 descriptions instead of their keys.
@@ -676,12 +704,14 @@ class SNBClient(BaseClient):
             the period), ``cube_id``, ``series_key`` (one item code per
             dimension, joined by ``"."``: ``"M0.EUR1"``), ``description`` (the
             item labels, joined by ``" | "``), ``value`` (``float64``, NaN
-            where the portal has none) and ``unit`` (the series' unit, ``<NA>``
-            when the portal gives none), sorted by series then date. With
-            ``wide=True``, one column per series.
+            where the portal has none, multiplied by ten to the power of the
+            series' ``scale``, so that it is in full units) and ``unit`` (the
+            series' unit, ``<NA>`` when the portal gives none), sorted by
+            series then date. With ``wide=True``, one column per series.
 
         Raises:
-            ValueError: If ``dim_sel`` is malformed or a date is not a period.
+            ValueError: If ``dim_sel`` is malformed or names a dimension the
+                cube does not have, or a date is not a period.
         """  # ruff: ignore[extraneous-docstring-exception] - raised by the helpers
         frame = self._tidy_data(cube, start=start, end=end, dim_sel=dim_sel, cache=True)
         if wide:
@@ -714,16 +744,7 @@ class SNBClient(BaseClient):
         payload = self._data_raw(
             cube, start=start, end=end, dim_sel=dim_sel, cache=cache
         )
-        frame = _to_tidy(cube_id, payload)
-        if frame.empty:
-            _log.warning("Cube %s returned no observations for this selection", cube_id)
-        _log.info(
-            "Fetched %d observations of %d series from cube %s",
-            len(frame),
-            frame["series_key"].nunique(),
-            cube_id,
-        )
-        return frame
+        return _to_tidy(cube_id, payload)
 
     def to_csv(
         self,
@@ -844,6 +865,21 @@ class SNBClient(BaseClient):
         stored file with other columns than the tidy shape raises
         ``wrapkit.incremental.SchemaChangeError``.
 
+        Version 0.3.0 and earlier did not apply the scale of warehouse cubes.
+        A stored cube without an entry of a later version in the ``.snb.json``
+        file is therefore downloaded and compared once, even when its stamp
+        has not changed, and its file is refused when its values lack the
+        scale.
+
+        A cube's rows keep the language they were first fetched in: the file
+        is refused when the client's ``lang`` is another one, since labels and
+        units would then change within a series.
+
+        An update adds periods, not series. Items of the cube that the file
+        holds no series for are named in a warning when that check of an older
+        file runs (a ``dim_sel`` that left out a dimension used to lose some),
+        and when a cube is downloaded and ``dim_sel`` asks for them.
+
         Args:
             path: The CSV file to create or update.
             cubes: Cube ids to refresh; required on the first run, otherwise
@@ -859,12 +895,16 @@ class SNBClient(BaseClient):
             The rows newly added or revised (empty when the file was current).
 
         Raises:
-            ValueError: If ``lookback_days`` is negative, or no cube is given
-                and the file holds none.
+            ValueError: If ``lookback_days`` is negative, no cube is given and
+                the file holds none, the stored values of a cube lack its scale
+                (delete the file and fetch it again), or its stored labels are
+                in another language than the client's.
         """
         if lookback_days < 0:
             msg = f"lookback_days must be zero or more, got {lookback_days!r}"
             raise ValueError(msg)
+        # Rendered once: several cubes may need it, and items may be a generator.
+        selection = None if dim_sel is None else dim_sel_text(dim_sel)
         csv_path = Path(path)
         existed = csv_path.exists()
         existing_df = _load_existing(csv_path if existed else None)
@@ -885,24 +925,16 @@ class SNBClient(BaseClient):
         state = _read_state(state_path)
         fresh_parts: list[pd.DataFrame] = []
         for cube_id in wanted:
-            stamp = self.last_update(cube_id)
-            published = stamp.raw.get("publicSinceDate")
-            if (
-                not force
-                and cube_id in stored_cubes
-                and state.get(cube_id) == published
-            ):
-                _log.info("Cube %s unchanged since %s; skipped", cube_id, published)
-                continue
-            fresh_parts.append(
-                self._fetch_for_update(
-                    cube_id,
-                    existing_df[existing_df["cube_id"] == cube_id],
-                    dim_sel,
-                    lookback_days,
-                )
+            part, state[cube_id] = self._fetch_if_published(
+                cube_id,
+                existing_df[existing_df["cube_id"] == cube_id],
+                state.get(cube_id),
+                selection,
+                lookback_days,
+                force=force,
             )
-            state[cube_id] = published
+            if part is not None:
+                fresh_parts.append(part)
 
         fresh = (
             pd.concat(fresh_parts, ignore_index=True)
@@ -917,8 +949,9 @@ class SNBClient(BaseClient):
         result = update_frame(
             csv_path,
             fresh,
+            # The description is left out of the order: a label the SNB
+            # renames must not part a series' recent rows from the older ones.
             ["cube_id", "series_key", "date"],
-            [*TIDY_DIMS, "date"],
             value_cols=["value", "unit", "description"],
             number_cols=["value"],
         )
@@ -936,12 +969,67 @@ class SNBClient(BaseClient):
             )
         return result.changes
 
+    def _fetch_if_published(
+        self,
+        cube_id: str,
+        stored: pd.DataFrame,
+        entry: Any,
+        dim_sel: str | None,
+        lookback_days: int,
+        *,
+        force: bool,
+    ) -> tuple[pd.DataFrame | None, Any]:
+        """
+        This method fetches one cube for :meth:`update_csv`, unless it is unchanged.
+
+        Args:
+            cube_id: The canonical cube id.
+            stored: The rows the CSV holds for this cube.
+            entry: The cube's entry in the state file, or ``None``.
+            dim_sel: The selection for a cube not yet stored, as text.
+            lookback_days: Days re-checked before the last stored date.
+            force: Download even when the publication stamp is unchanged.
+
+        Returns:
+            The fetched rows (``None`` when the cube is skipped) and the
+            cube's new entry.
+
+        Raises:
+            ValueError: If the cube was stored in another language.
+        """
+        # Rows without an entry of this format (a bare stamp, or a file made by
+        # to_csv) may lack the scale or be in another language: they are
+        # compared before they are merged.
+        checked = isinstance(entry, dict)
+        if checked and not stored.empty and entry.get("lang") != self.lang:
+            msg = (
+                f"The file holds cube {cube_id} with labels in "
+                f"{entry.get('lang')!r}, but this client asks in {self.lang!r}. "
+                f"Use lang={entry.get('lang')!r} (--lang on the command line), or "
+                "delete the file and fetch it again."
+            )
+            raise ValueError(msg)
+        published = self.last_update(cube_id).raw.get("publicSinceDate")
+        current = {"published": published, "lang": self.lang}
+        if not force and not stored.empty and entry == current:
+            _log.info("Cube %s unchanged since %s; skipped", cube_id, published)
+            return None, entry
+        fresh = self._fetch_for_update(
+            cube_id, stored, dim_sel, lookback_days, checked=checked
+        )
+        # A stored series the portal did not send has not been compared, so the
+        # cube keeps the bare stamp and is compared again on the next run.
+        unseen = set(stored["series_key"]) - set(fresh["series_key"])
+        return fresh, published if unseen and not checked else current
+
     def _fetch_for_update(
         self,
         cube_id: str,
         stored: pd.DataFrame,
-        dim_sel: str | Mapping[str, str | Iterable[str]] | None,
+        dim_sel: str | None,
         lookback_days: int,
+        *,
+        checked: bool,
     ) -> pd.DataFrame:
         """
         This method fetches what :meth:`update_csv` compares for one cube.
@@ -956,8 +1044,11 @@ class SNBClient(BaseClient):
         Args:
             cube_id: The canonical cube id.
             stored: The rows the CSV holds for this cube.
-            dim_sel: The selection for a cube not yet stored.
+            dim_sel: The selection for a cube not yet stored, as text.
             lookback_days: Days re-checked before the last stored date.
+            checked: Whether the stored rows are known to have their scale
+                applied and to be in the client's language; if not, they are
+                compared with the fetched ones.
 
         Returns:
             The fetched rows in the tidy shape.
@@ -969,10 +1060,21 @@ class SNBClient(BaseClient):
         keys = sorted({str(k) for k in stored["series_key"].unique()})
         dims = self._dimensions(cube_id, cache=False)
         selection = _selection_for(keys, [d.id for d in dims])
-        fresh = self._tidy_data(
-            cube_id, start=since.isoformat(), dim_sel=selection, cache=False
+        payload = self._data_raw(
+            cube_id,
+            start=since.isoformat(),
+            end=None,
+            dim_sel=selection,
+            cache=False,
+            dims=dims,
         )
+        fresh = _to_tidy(cube_id, payload)
         kept = fresh[fresh["series_key"].isin(keys)].reset_index(drop=True)
+        if not checked:
+            _refuse_unscaled(cube_id, stored, kept, payload)
+            _refuse_other_labels(cube_id, self.lang, stored, kept)
+        if not checked or dim_sel is not None:
+            _warn_missing_items(cube_id, keys, dim_sel, dims)
         _log.debug(
             "Cube %s: %d rows since %s for %d stored series",
             cube_id,
@@ -1025,6 +1127,95 @@ def dim_sel_text(dim_sel: str | Mapping[str, str | Iterable[str]]) -> str:
     return ",".join(parts)
 
 
+def _chosen_items(given: str | None) -> dict[str, list[str]]:
+    """
+    This function reads the items per dimension out of a ``dimSel`` text.
+
+    Args:
+        given: A selection as :func:`dim_sel_text` renders it, or ``None``.
+
+    Returns:
+        Dimension id to its items; empty for ``None``.
+    """
+    chosen: dict[str, list[str]] = {}
+    for dim, items in _DIM_PART.findall(given or ""):
+        chosen.setdefault(dim, []).extend(items.split(","))
+    return chosen
+
+
+def _whole_selection(
+    cube_id: str, given: str | None, dims: list[Dimension]
+) -> str | None:
+    """
+    This function names every dimension of a cube in one ``dimSel``.
+
+    Args:
+        cube_id: The cube id, for the error.
+        given: The caller's selection as :func:`dim_sel_text` renders it, or
+            ``None``.
+        dims: The cube's dimensions.
+
+    Returns:
+        The caller's items for the dimensions it names and every item for the
+        others; ``given`` itself when the portal lists no dimensions.
+
+    Raises:
+        ValueError: If ``given`` names a dimension the cube does not have.
+    """
+    if not dims:
+        return given
+    chosen = _chosen_items(given)
+    ids = [d.id for d in dims]
+    unknown = [dim for dim in chosen if dim not in ids]
+    if unknown:
+        msg = (
+            f"Cube {cube_id} has no dimension {', '.join(map(repr, unknown))}; "
+            f"its dimensions are {', '.join(ids)}."
+        )
+        raise ValueError(msg)
+    codes = {d.id: chosen.get(d.id) or [i.id for i in d.items] for d in dims}
+    parts = [f"{dim}({','.join(items)})" for dim, items in codes.items() if items]
+    return ",".join(parts) or None
+
+
+def _warn_missing_items(
+    cube_id: str, keys: list[str], given: str | None, dims: list[Dimension]
+) -> None:
+    """
+    This function warns when a stored cube lacks items that its file should hold.
+
+    The file cannot tell whether an item was left out on purpose, so the
+    warning says what is missing and leaves the choice to the user.
+
+    Args:
+        cube_id: The cube id, for the warning.
+        keys: The stored ``series_key`` values.
+        given: The caller's selection as :func:`dim_sel_text` renders it, or
+            ``None``; a dimension it does not name means all of its items.
+        dims: The cube's dimensions, in key order.
+    """
+    split = [k.split(_KEY_SEP) for k in keys]
+    if any(len(codes) != len(dims) for codes in split):
+        return
+    chosen = _chosen_items(given)
+    missing: list[str] = []
+    for i, dim in enumerate(dims):
+        asked = chosen.get(dim.id) or [item.id for item in dim.items]
+        held = {codes[i] for codes in split}
+        absent = [code for code in asked if code not in held]
+        if absent:
+            names = ", ".join(absent[:5]) + (", ..." if absent[5:] else "")
+            missing.append(f"{len(absent)} of {len(asked)} items of {dim.id} ({names})")
+    if missing:
+        _log.warning(
+            "The file holds no series of cube %s for %s. An update adds periods, "
+            "not series: if these were not left out on purpose, delete the file "
+            "and create it again",
+            cube_id,
+            " and ".join(missing),
+        )
+
+
 def _selection_for(keys: list[str], dim_ids: list[str]) -> str | None:
     """
     This function rebuilds a ``dimSel`` that covers the given series keys.
@@ -1035,8 +1226,8 @@ def _selection_for(keys: list[str], dim_ids: list[str]) -> str | None:
 
     Returns:
         The selection (per dimension, every code the keys use there), or
-        ``None`` when a key does not split into one code per dimension (the
-        whole cube is then fetched and filtered).
+        ``None`` when a key does not split into one code per dimension (every
+        item of the cube is then fetched and the answer filtered).
     """
     split = [k.split(_KEY_SEP) for k in keys]
     if not dim_ids or any(len(codes) != len(dim_ids) for codes in split):
@@ -1168,9 +1359,143 @@ def _series_key(key: str) -> str:
     return _KEY_SEP.join(c.strip() for c in match.group(1).split(","))
 
 
+def _scale(meta: dict[str, Any]) -> int:
+    """
+    This function reads a series' ``scale``: the power of ten its values are given in.
+
+    Warehouse cubes send ``"3"`` (thousands) or ``"6"`` (millions) next to a
+    unit such as ``"CHF"``. Table cubes send an empty text and name the
+    magnitude in the unit or the label (``"In CHF millions"``).
+
+    Args:
+        meta: The series' ``metadata``.
+
+    Returns:
+        The exponent; ``0`` when there is none.
+
+    Raises:
+        ValueError: If the scale is not a whole number.
+    """
+    text = str(meta.get("scale") or "0").strip()
+    try:
+        return int(text or "0")
+    except ValueError as exc:
+        msg = f"Unexpected SNB answer: series {meta.get('key')} has scale {text!r}."
+        raise ValueError(msg) from exc
+
+
+def _scaled(value: Any, scale: int) -> Any:
+    """
+    This function returns a value of the portal in full units.
+
+    Args:
+        value: The number as sent, or ``None``.
+        scale: The power of ten it is given in.
+
+    Returns:
+        The number times ten to the power of ``scale``, moved by its decimal
+        point so that no rounding noise appears; ``None`` stays ``None``.
+    """
+    if value is None or not scale:
+        return value
+    return float(Decimal(str(value)).scaleb(scale))
+
+
+def _refuse_unscaled(
+    cube_id: str, stored: pd.DataFrame, fresh: pd.DataFrame, payload: dict[str, Any]
+) -> None:
+    """
+    This function refuses to merge scaled values into rows stored without their scale.
+
+    The stored and fetched values of the same series and date are compared:
+    without the scale they differ by about ten to the power of it. The median
+    decides, so that a few large revisions do not matter.
+
+    Args:
+        cube_id: The cube id, for the error.
+        stored: The rows the CSV holds for this cube.
+        fresh: The fetched rows of the stored series, scaled.
+        payload: The answer they come from.
+
+    Raises:
+        ValueError: If the stored values lack the scale, or nothing shows that
+            they have it.
+    """
+    scales = {
+        _series_key(str(meta.get("key", ""))): _scale(meta)
+        for meta in (s.get("metadata") or {} for s in payload["timeseries"])
+    }
+    scales = {key: scale for key, scale in scales.items() if scale}
+    stored = stored[stored["series_key"].isin(scales)]
+    if stored.empty:
+        return
+    both = stored.merge(fresh, on=["series_key", "date"], suffixes=("_old", "_new"))
+    ratios = (both["value_new"] / both["value_old"]).abs()
+    # 0 for a value stored with its scale, 1 for one stored without it.
+    lacking = [
+        math.log10(ratio) / scales[key]
+        for key, ratio in zip(both["series_key"], ratios, strict=True)
+        if 0 < ratio < math.inf
+    ]
+    if lacking and round(median(lacking)) < 1:
+        return
+    msg = (
+        f"The stored values of cube {cube_id} do not match the portal's scale, "
+        "which snb-client 0.3.0 and earlier did not apply: such values are too "
+        "small for the unit shown (by 1,000 where the portal counts in "
+        "thousands). Updating the file would mix both magnitudes. Delete the "
+        "file and fetch it again."
+    )
+    raise ValueError(msg)
+
+
+def _refuse_other_labels(
+    cube_id: str, lang: str, stored: pd.DataFrame, fresh: pd.DataFrame
+) -> None:
+    """
+    This function refuses to merge rows into a file whose labels are in another language.
+
+    Used for rows whose language was not recorded. A label the SNB has renamed
+    since looks the same, so the error names both reasons.
+
+    Args:
+        cube_id: The cube id, for the error.
+        lang: The client's language, for the error.
+        stored: The rows the CSV holds for this cube.
+        fresh: The fetched rows of the stored series.
+
+    Raises:
+        ValueError: If a stored series has another description or unit.
+    """
+    columns = ["series_key", "description", "unit"]
+    old, new = (
+        {
+            (str(key), f"{description} ({unit})")
+            for key, description, unit in frame[columns]
+            .fillna("")
+            .drop_duplicates()
+            .itertuples(index=False)
+        }
+        for frame in (stored, fresh)
+    )
+    now = dict(new)
+    differing = sorted((key, text) for key, text in old - new if key in now)
+    if not differing:
+        return
+    key, text = differing[0]
+    msg = (
+        f"The stored labels of cube {cube_id} differ from those the portal sends "
+        f"in {lang!r}: series {key} is stored as {text!r} and now is {now[key]!r}. "
+        "The file was made in another language, or the SNB renamed the label. Use "
+        "the language of the file (lang, or --lang on the command line), or "
+        "delete the file and fetch it again."
+    )
+    raise ValueError(msg)
+
+
 def _to_tidy(cube_id: str, payload: dict[str, Any]) -> pd.DataFrame:
     """
-    This function builds the tidy frame from a data answer.
+    This function builds the tidy frame from a data answer, values in full units.
 
     Args:
         cube_id: The canonical cube id.
@@ -1192,6 +1517,7 @@ def _to_tidy(cube_id: str, payload: dict[str, Any]) -> pd.DataFrame:
             str(h.get("dimItem", "")) for h in series.get("header") or []
         )
         labels = [str(v.get("date", "")) for v in values]
+        scale = _scale(meta)
         for label in labels:
             if label not in dates:
                 dates[label] = _period_date(label)
@@ -1203,17 +1529,26 @@ def _to_tidy(cube_id: str, payload: dict[str, Any]) -> pd.DataFrame:
                     "series_key": key,
                     "description": description,
                     "value": pd.Series(
-                        [v.get("value") for v in values], dtype="object"
+                        [_scaled(v.get("value"), scale) for v in values],
+                        dtype="object",
                     ),
                     "unit": meta.get("unit"),
                 }
             )
         )
     if not frames:
+        _log.warning("Cube %s returned no observations for this selection", cube_id)
         return empty_tidy(TIDY_DIMS)
     # wrapkit applies the shared column order, dtypes (a missing or blank unit
     # is <NA>, a null value NaN) and the sort by the dimensions, then date.
-    return tidy_frame(pd.concat(frames, ignore_index=True), TIDY_DIMS)
+    frame = tidy_frame(pd.concat(frames, ignore_index=True), TIDY_DIMS)
+    _log.info(
+        "Fetched %d observations of %d series from cube %s",
+        len(frame),
+        frame["series_key"].nunique(),
+        cube_id,
+    )
+    return frame
 
 
 def _to_wide(frame: pd.DataFrame, *, labels: bool) -> pd.DataFrame:
@@ -1272,8 +1607,8 @@ def _read_state(path: Path) -> dict[str, Any]:
         path: The state file.
 
     Returns:
-        Cube id to its last seen ``publicSinceDate``; empty when the file is
-        missing or unreadable (every cube is then downloaded).
+        Cube id to its entry (see :data:`STATE_SUFFIX`); empty when the file
+        is missing or unreadable (every cube is then downloaded).
     """
     try:
         data = json.loads(path.read_text("utf-8"))
@@ -1288,7 +1623,7 @@ def _write_state(path: Path, state: dict[str, Any]) -> None:
 
     Args:
         path: The state file.
-        state: Cube id to its ``publicSinceDate``.
+        state: Cube id to its entry (see :data:`STATE_SUFFIX`).
     """
     path.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", "utf-8")
 

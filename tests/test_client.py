@@ -2,6 +2,7 @@
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import json  # For copying a series of an answer
 import math  # For checking NaN values
 from datetime import date, datetime  # For the expected dates and stamps
 
@@ -32,6 +33,9 @@ from tests.conftest import (
 )
 
 FX_DATA = f"api/cube/{FX}/data/json/en"
+FX_DIMS = f"api/cube/{FX}/dimensions/en"
+# Every item of the FX fixture's dimensions.
+FX_ALL = "D0(M0,M1),D1(EUR1,GBP1,USD1)"
 
 
 # -- construction ------------------------------------------------------------
@@ -93,6 +97,7 @@ def test_get_data_tidy(client):
 @responses.activate
 def test_get_data_sends_filters(client):
     """This function checks that start, end and dim_sel go out as fromDate, toDate and dimSel."""
+    add_route(FX_DIMS, "dims_devkum")
     add_route(
         FX_DATA,
         "data_devkum",
@@ -109,8 +114,64 @@ def test_get_data_sends_filters(client):
         dim_sel={"D0": "M0", "D1": ["EUR1", "USD1"]},
     )
     assert len(frame) == 8
-    sent = responses.calls[0].request
+    sent = responses.calls[-1].request
     assert sent.headers["User-Agent"].startswith("Mozilla/5.0 (compatible; snb-client/")
+
+
+@pytest.mark.parametrize(
+    ("asked", "sent"),
+    [
+        # The portal gives a dimension that the request does not name only its
+        # default items, and a request without fromDate only its last periods.
+        ({"start": "2026-08"}, {"fromDate": "2026-08", "dimSel": FX_ALL}),
+        (
+            {"end": "2020"},
+            {"fromDate": "1000", "toDate": "2020", "dimSel": FX_ALL},
+        ),
+        (
+            {"dim_sel": {"D1": ["EUR1", "USD1"]}},
+            {"fromDate": "1000", "dimSel": "D0(M0,M1),D1(EUR1,USD1)"},
+        ),
+        (
+            {"dim_sel": "D1(EUR1),D1(USD1),D0(M0)"},
+            {"fromDate": "1000", "dimSel": "D0(M0),D1(EUR1,USD1)"},
+        ),
+    ],
+)
+@responses.activate
+def test_filtered_request_names_every_dimension(client, asked, sent):
+    """This function checks that a request with any filter names all the items of the dimensions left out."""
+    add_route(FX_DIMS, "dims_devkum")
+    add_route(FX_DATA, "data_devkum", params=sent)
+    assert len(client.get_data(FX, **asked)) == 8
+
+
+@responses.activate
+def test_exports_name_every_dimension(client, tmp_path):
+    """This function checks that the file writers with a start send the whole selection too."""
+    add_route(FX_DIMS, "dims_devkum")
+    add_route(FX_DATA, "data_devkum", params={"fromDate": "2026", "dimSel": FX_ALL})
+    assert client.to_csv(tmp_path / "a.csv", FX, start="2026") == 8
+    assert client.to_excel(tmp_path / "a.xlsx", FX, start="2026") == 8
+    assert client.to_parquet(tmp_path / "a.parquet", FX, start="2026").exists()
+
+
+@pytest.mark.parametrize("dims", [[], [{"id": "D0", "name": "x"}]])
+@responses.activate
+def test_cube_without_listed_items(client, dims):
+    """This function checks that a cube whose dimensions list no items is asked with the filters given."""
+    add_route(f"api/cube/{GDP}/dimensions/en", {"cubeId": GDP, "dimensions": dims})
+    add_route(f"api/cube/{GDP}/data/json/en", "data_gdpap", params={"fromDate": "2025"})
+    assert len(client.get_data(GDP, start="2025")) == 3
+
+
+@responses.activate
+def test_unknown_dimension_is_refused(client):
+    """This function checks that a dimension the cube does not have is an error that names its own."""
+    add_route(FX_DIMS, "dims_devkum")
+    with pytest.raises(ValueError, match=r"'d1'.*D0, D1"):
+        client.get_data(FX, dim_sel={"d1": "EUR1"})
+    assert len(responses.calls) == 1  # no data request
 
 
 @responses.activate
@@ -135,12 +196,66 @@ def test_warehouse_cube(client, cube):
     frame = client.get_data(cube)
     assert frame["cube_id"].unique().tolist() == [WAREHOUSE]
     assert frame["date"].dt.year.tolist() == [2024, 2025]
-    assert frame["value"].tolist() == [3.0e9, 3.5e9]
+    # The fixture's scale is 3 and its unit CHF: 3.0e9 thousand francs.
+    assert frame["value"].tolist() == [3.0e12, 3.5e12]
+    assert frame["unit"].unique().tolist() == ["CHF"]
+
+
+@pytest.mark.parametrize(
+    ("scale", "expected"),
+    [
+        ("6", 1_234_560_000.0),
+        ("3", 1_234_560.0),
+        ("0", 1234.56),
+        ("", 1234.56),
+        (None, 1234.56),
+    ],
+)
+@responses.activate
+def test_scale_is_applied(client, scale, expected):
+    """This function checks that a value is multiplied by ten to the power of its series' scale."""
+    payload = load("data_warehouse")
+    series = payload["timeseries"][0]
+    series["metadata"]["scale"] = scale
+    series["values"] = [
+        {"date": "2024", "value": 1234.56},
+        {"date": "2025", "value": None},
+    ]
+    # A second series of the same answer without a scale stays as it is.
+    plain = json.loads(json.dumps(series))
+    plain["metadata"].update(key="X{T,A30}", scale="", unit="In percent")
+    payload["timeseries"].append(plain)
+    add_route(f"api/warehouse/cube/{WAREHOUSE_URL}/data/json/en", payload)
+    frame = client.get_data(WAREHOUSE)
+    values = frame.groupby("series_key")["value"].apply(list)
+    assert values["U.A30"][0] == expected
+    assert math.isnan(values["U.A30"][1])
+    assert values["T.A30"][:1] == [1234.56]
+
+
+@responses.activate
+def test_unknown_scale_is_refused(client):
+    """This function checks that a scale that is not a whole number is an error, not a wrong value."""
+    payload = load("data_warehouse")
+    payload["timeseries"][0]["metadata"]["scale"] = "thousands"
+    add_route(f"api/warehouse/cube/{WAREHOUSE_URL}/data/json/en", payload)
+    with pytest.raises(ValueError, match="scale 'thousands'"):
+        client.get_data(WAREHOUSE)
+
+
+@responses.activate
+def test_raw_answer_keeps_scale_and_value(client):
+    """This function checks that get_data_raw returns the portal's number and scale, unmultiplied."""
+    add_route(f"api/warehouse/cube/{WAREHOUSE_URL}/data/json/en", "data_warehouse")
+    series = client.get_data_raw(WAREHOUSE)["timeseries"][0]
+    assert series["metadata"]["scale"] == "3"
+    assert series["values"][0] == {"date": "2024", "value": 3.0e9}
 
 
 @responses.activate
 def test_empty_selection_gives_empty_frame(client, caplog):
     """This function checks that an unknown item gives an empty answer, and a warning, not an error."""
+    add_route(FX_DIMS, "dims_devkum")
     add_route(FX_DATA, {"timeseries": []})
     with caplog.at_level("WARNING", logger="snb"):
         frame = client.get_data(FX, dim_sel="D0(XX)")
@@ -219,10 +334,21 @@ def test_bad_cube_id(client, bad):
 
 
 @pytest.mark.parametrize("bad", ["soon", "2024-13x", "2024-W12"])
+@responses.activate
 def test_bad_dates(client, bad):
     """This function checks that a start or end that is not a period is refused before any request."""
-    with pytest.raises(ValueError, match="must be a period"):
-        client.get_data(FX, start=bad)
+    for bound in ("start", "end"):
+        with pytest.raises(ValueError, match="must be a period"):
+            client.get_data(FX, **{bound: bad})
+    assert len(responses.calls) == 0
+
+
+@responses.activate
+def test_malformed_selection_is_refused_before_any_request(client):
+    """This function checks that a malformed dim_sel costs no request."""
+    with pytest.raises(ValueError, match="dim_sel"):
+        client.get_data(FX, dim_sel="D0")
+    assert len(responses.calls) == 0
 
 
 @pytest.mark.parametrize(
@@ -357,8 +483,13 @@ def test_cube_info_sparse(client):
 @responses.activate
 def test_selection_without_start_asks_full_history(client):
     """This function checks that a dim_sel without start sends fromDate=1000 (else 13 periods come back)."""
-    add_route(FX_DATA, "data_devkum", params={"fromDate": "1000", "dimSel": "D0(M0)"})
-    assert len(client.get_data(FX, dim_sel="D0(M0)")) == 8
+    add_route(FX_DIMS, "dims_devkum")
+    add_route(
+        FX_DATA,
+        "data_devkum",
+        params={"fromDate": "1000", "dimSel": "D0(M0),D1(EUR1)"},
+    )
+    assert len(client.get_data(FX, dim_sel="D0(M0),D1(EUR1)")) == 8
 
 
 @responses.activate
@@ -517,6 +648,7 @@ def test_own_user_agent_through_a_callers_session():
 @responses.activate
 def test_request_line_has_the_encoded_query(client, caplog):
     """This function checks that each request is logged at DEBUG with its path and URL-encoded query."""
+    add_route(FX_DIMS, "dims_devkum")
     add_route(FX_DATA, "data_devkum")
     with caplog.at_level("DEBUG", logger="snb"):
         client.get_data(FX, dim_sel={"D0": "M0", "D1": ["EUR1", "USD1"]})

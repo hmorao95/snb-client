@@ -21,7 +21,8 @@ item
 
 dimSel
   The portal's item filter, `D0(M0),D1(EUR1,USD1)`. Pass it, or a mapping, as
-  `dim_sel`. See {py:func}`~snb.dim_sel_text`.
+  `dim_sel`; the client adds every item of the dimensions you leave out. See
+  {py:func}`~snb.dim_sel_text`.
 
 series key
   The tidy `series_key`: one item id per dimension, joined by `.`
@@ -30,4 +31,8 @@ series key
 publication stamp
   A cube's `publicSinceDate` from `/lastUpdate`; it changes when the SNB
   republishes the cube. See {py:meth}`~snb.SNBClient.last_update`.
+
+scale
+  The power of ten a warehouse series' values are sent in: `3` for thousands,
+  `6` for millions. The client applies it, so values are in the unit shown.
 ```
